@@ -42,6 +42,7 @@ from app.model_execution import content_hash
 from app.models import (
     Matter,
     MatterDefinitionAssessmentRun,
+    ReviewBatchRun,
     ReviewBatchRunDocument,
     User,
     utcnow,
@@ -374,8 +375,12 @@ def execute_adjudication(
     observations_artifact_id: str,
     actor_user_id: str,
     target_document_id: str | None = None,
+    privilege_review_run_id: str | None = None,
 ) -> dict[str, Any]:
     with SessionLocal() as db:
+        review_run = db.get(ReviewBatchRun, uuid.UUID(privilege_review_run_id)) if privilege_review_run_id else None
+        if privilege_review_run_id and review_run is None:
+            raise ValueError("Privilege recommendation run is unavailable")
         prepared = prepare_adjudication_shadow_launch(
             db,
             actor_user_id=uuid.UUID(actor_user_id),
@@ -384,13 +389,15 @@ def execute_adjudication(
             target_matter_document_id=(
                 uuid.UUID(target_document_id) if target_document_id is not None else None
             ),
+            privilege_review_run=review_run,
         )
-        _validate_stage_configuration(
-            prepared.assessment,
-            stage="ADJUDICATION",
-            prepared_binding_snapshot=prepared.binding_snapshot,
-            resolved_model=prepared.resolved_model,
-        )
+        if review_run is None or review_run.configuration_snapshot.get("privilege_adjudication_configuration") is None:
+            _validate_stage_configuration(
+                prepared.assessment,
+                stage="ADJUDICATION",
+                prepared_binding_snapshot=prepared.binding_snapshot,
+                resolved_model=prepared.resolved_model,
+            )
         return asyncio.run(execute_prepared_adjudication_shadow(db, prepared))
 
 
@@ -450,12 +457,14 @@ def evidence_adjudication_workflow(
     observations_artifact_id: str,
     actor_user_id: str,
     target_document_id: str | None = None,
+    privilege_review_run_id: str | None = None,
 ) -> dict[str, Any]:
     return execute_adjudication(
         assessment_id,
         observations_artifact_id,
         actor_user_id,
         target_document_id,
+        *([privilege_review_run_id] if privilege_review_run_id else []),
     )
 
 

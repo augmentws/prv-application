@@ -82,6 +82,7 @@ def _prepare(db: Session, *, review_run: ReviewBatchRun, document: dict[str, Any
         assessment_id=_source_assessment_id(review_run),
         observations_artifact_id=uuid.UUID(str(document["observations_artifact_id"])),
         target_matter_document_id=uuid.UUID(str(document["matter_document_id"])),
+        privilege_review_run=review_run,
     )
 
 

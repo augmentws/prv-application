@@ -58,6 +58,7 @@ from app.models import (
     Matter,
     MatterDefinitionAssessmentRun,
     MatterDefinitionRevision,
+    ReviewBatchRun,
     SkillDefinitionVersion,
     User,
     WorkflowRun,
@@ -171,6 +172,19 @@ def _packet_schema_hashes(catalog, observations, *, provider: str):
     return values
 
 
+def freeze_privilege_adjudication_configuration(db: Session, *, tenant_id: uuid.UUID) -> dict:
+    resolved = resolve_workflow_skill_bindings(
+        db,
+        workflow_key=MATTER_DEFINITION_EVIDENCE_ADJUDICATION_SHADOW_SPEC.key,
+        tenant_id=tenant_id,
+    )
+    version = resolved["criterion_adjudication"][2]
+    return {
+        "binding_snapshot": binding_snapshot(resolved),
+        "resolved_model": resolve_agent_model(version.model_key, get_settings()),
+    }
+
+
 def prepare_adjudication_shadow_launch(
     db: Session,
     *,
@@ -179,6 +193,7 @@ def prepare_adjudication_shadow_launch(
     observations_artifact_id: uuid.UUID,
     target_matter_document_id: uuid.UUID | None = None,
     adjudication_model: str | None = None,
+    privilege_review_run: ReviewBatchRun | None = None,
     settings: Settings | None = None,
 ) -> PreparedAdjudicationShadowLaunch:
     active_settings = settings or get_settings()
@@ -236,17 +251,30 @@ def prepare_adjudication_shadow_launch(
         )
         matter_document_id = target_matter_document_id
 
-    resolved = resolve_workflow_skill_bindings(
-        db,
-        workflow_key=MATTER_DEFINITION_EVIDENCE_ADJUDICATION_SHADOW_SPEC.key,
-        tenant_id=matter.client.tenant_id,
-    )
-    _binding, _definition, skill_version = resolved["criterion_adjudication"]
-    resolved_model = (
-        adjudication_model.strip()
-        if adjudication_model and adjudication_model.strip()
-        else resolve_agent_model(skill_version.model_key, active_settings)
-    )
+    privilege_configuration = privilege_review_run.configuration_snapshot if privilege_review_run is not None else {}
+    if privilege_review_run is not None and privilege_configuration.get("source_evidence_assessment_id") != str(
+        assessment.id
+    ):
+        raise ValueError("Privilege recommendation run does not belong to this evidence assessment")
+    frozen = privilege_configuration.get("privilege_adjudication_configuration")
+    if frozen is None:
+        resolved = resolve_workflow_skill_bindings(
+            db,
+            workflow_key=MATTER_DEFINITION_EVIDENCE_ADJUDICATION_SHADOW_SPEC.key,
+            tenant_id=matter.client.tenant_id,
+        )
+        skill_version = resolved["criterion_adjudication"][2]
+        resolved_binding = binding_snapshot(resolved)
+        resolved_model = (adjudication_model or "").strip() or resolve_agent_model(
+            skill_version.model_key, active_settings
+        )
+    else:
+        resolved_binding = frozen["binding_snapshot"]
+        resolved_model = frozen["resolved_model"]
+        skill_binding = resolved_binding["criterion_adjudication"]
+        skill_version = db.get(SkillDefinitionVersion, uuid.UUID(skill_binding["skill_definition_version_id"]))
+        if skill_version is None or str(skill_version.skill_definition_id) != skill_binding["skill_definition_id"]:
+            raise ValueError("Pinned privilege adjudication skill version is unavailable")
     role_binding = _role_binding(skill_version, resolved_model=resolved_model)
     plan = build_adjudication_plan(
         extraction_plan_hash=extraction_plan.plan_hash,
@@ -286,7 +314,7 @@ def prepare_adjudication_shadow_launch(
         extraction_plan=extraction_plan,
         skill_version=skill_version,
         resolved_model=resolved_model,
-        binding_snapshot=binding_snapshot(resolved),
+        binding_snapshot=resolved_binding,
         plan=plan,
         launch_key=launch_key,
     )

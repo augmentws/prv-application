@@ -203,6 +203,7 @@ def load_documents(review_batch_run_id: str) -> list[dict[str, Any]]:
         configuration = review_run.configuration_snapshot or {}
         source_run_id = uuid.UUID(str(configuration["source_evidence_review_batch_run_id"]))
         source_assessment_id = str(configuration["source_evidence_assessment_id"])
+        has_pinned_configuration = configuration.get("privilege_adjudication_configuration") is not None
         queued = list(
             db.scalars(
                 select(ReviewBatchRunDocument)
@@ -247,13 +248,14 @@ def load_documents(review_batch_run_id: str) -> list[dict[str, Any]]:
                 target.failure_retriable = True
                 target.completed_at = utcnow()
                 continue
-            prepared_documents.append(
-                {
-                    "matter_document_id": str(target.matter_document_id),
-                    "assessment_id": source_assessment_id,
-                    "observations_artifact_id": artifact_id,
-                }
-            )
+            document = {
+                "matter_document_id": str(target.matter_document_id),
+                "assessment_id": source_assessment_id,
+                "observations_artifact_id": artifact_id,
+            }
+            if has_pinned_configuration:
+                document["privilege_review_run_id"] = review_batch_run_id
+            prepared_documents.append(document)
         db.commit()
         return prepared_documents
 
@@ -464,10 +466,12 @@ def adjudication_chunk(
 ) -> dict[str, Any]:
     handles: list[tuple[dict[str, Any], Any]] = []
     for document in documents:
+        pinned_run_id = document.get("privilege_review_run_id")
+        workflow_suffix = f":{pinned_run_id}" if pinned_run_id else ""
         with SetWorkflowID(
             f"privilege-document-evidence-adjudication-{PRIVILEGE_FAMILY_ADJUDICATION_EXECUTION_VERSION}:"
             f"{document['assessment_id']}:{document['observations_artifact_id']}:"
-            f"{document['matter_document_id']}"
+            f"{document['matter_document_id']}{workflow_suffix}"
         ):
             handles.append(
                 (
@@ -478,6 +482,7 @@ def adjudication_chunk(
                         document["observations_artifact_id"],
                         actor_user_id,
                         document["matter_document_id"],
+                        *([pinned_run_id] if pinned_run_id else []),
                     ),
                 )
             )

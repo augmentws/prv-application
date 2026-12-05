@@ -90,6 +90,7 @@ from app.classification_training_jobs import (
 from app.config import get_settings
 from app.document_metadata import event_value
 from app.embeddings.configuration import canonical_hash
+from app.evidence_adjudication_launcher import freeze_privilege_adjudication_configuration
 from app.job_executions import (
     ANALYSIS_TASK_BATCH_RUN_JOB_TYPE,
     CLASSIFICATION_SCORING_RUN_JOB_TYPE,
@@ -2660,6 +2661,11 @@ def start_privilege_adjudication(
     if not source_documents:
         raise ReviewProgramError("Privilege evidence contains no documents to adjudicate")
 
+    try:
+        adjudication_configuration = freeze_privilege_adjudication_configuration(db, tenant_id=program.tenant_id)
+    except (ValueError, RuntimeError) as exc:
+        raise ReviewProgramError(f"Privilege adjudication configuration is unavailable: {exc}") from exc
+
     batch = ReviewBatch(
         id=uuid.uuid5(run.id, f"privilege-adjudication-batch-v5:{attempt.attempt}"),
         matter_id=matter.id,
@@ -2728,6 +2734,7 @@ def start_privilege_adjudication(
         binding_snapshot={},
         configuration_snapshot={
             "review_policy": review_policy,
+            "privilege_adjudication_configuration": adjudication_configuration,
             "privilege_evidence_packets": privilege_review.get("evidence_packets"),
             "privilege_adjudication_transport": "PROVIDER_BATCH_DOCUMENT_CRITERIA_V2",
             "family_recommendation_policy": "DOCUMENT_SPECIFIC_V2",
@@ -2755,6 +2762,7 @@ def start_privilege_adjudication(
             "source_evidence_review_batch_run_id": str(source_run.id),
             "target_metadata_definition_id": str(target.id),
             "review_policy": review_policy,
+            "privilege_adjudication_configuration": adjudication_configuration,
             "privilege_adjudication_transport": "PROVIDER_BATCH_DOCUMENT_CRITERIA_V2",
             "family_recommendation_policy": "DOCUMENT_SPECIFIC_V2",
             "screening_policy": "AFFIRMATIVE_SUPPORT_V2",
