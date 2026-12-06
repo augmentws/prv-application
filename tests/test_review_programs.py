@@ -744,11 +744,50 @@ def test_create_privilege_program_freezes_population_and_identity_context(
     assert upgraded.json()["current_version"]["version"] == 3
     assert upgraded.json()["current_version"]["predecessor_version_id"] == program["current_version"]["id"]
 
+    with TestingSessionLocal() as db:
+        stored_program = db.get(ReviewProgram, uuid.UUID(program["id"]))
+        stored_run = db.get(ReviewProgramRun, uuid.UUID(run["id"]))
+        assert stored_program is not None and stored_run is not None
+        evidence_reference = {"review_batch_run_id": str(uuid.uuid4()), "assessment_id": str(uuid.uuid4())}
+        stored_run.progress_summary = {
+            **stored_run.progress_summary,
+            "privilege_evidence": evidence_reference,
+            "privilege_adjudication_review_batch_run_id": str(uuid.uuid4()),
+        }
+        previous_action = db.get(ReviewProgramAction, stored_run.pending_action_id)
+        assert previous_action is not None
+        previous_action.status = "RESOLVED"
+        _activate_stage_by_key(db, program=stored_program, run=stored_run, stage_key="PRIVILEGE_HUMAN_REVIEW")
+        legacy_action = db.get(ReviewProgramAction, stored_run.pending_action_id)
+        assert legacy_action is not None
+        legacy_action.allowed_choices = [choice for choice in legacy_action.allowed_choices if choice["key"] == "STOP"]
+        legacy_action_id = str(legacy_action.id)
+        db.commit()
 
+    run_url = f"/v1/matters/{matter['id']}/review-programs/{program['id']}/runs/{run['id']}"
+    refreshed = client.get(run_url, headers=auth(token))
+    assert refreshed.status_code == 200, refreshed.text
+    action = next(action for action in refreshed.json()["actions"] if action["id"] == legacy_action_id)
+    assert [choice["key"] for choice in action["allowed_choices"]] == ["REOPEN_ADJUDICATION", "STOP"]
+    reopened = client.post(
+        f"{run_url}/actions/{legacy_action_id}/resolve",
+        headers=auth(token),
+        json={"preview_hash": action["preview_hash"], "choice_key": "REOPEN_ADJUDICATION"},
+    )
+    assert reopened.status_code == 200, reopened.text
+    assert reopened.json()["current_stage"] == "PRIVILEGE_ADJUDICATION"
+    assert reopened.json()["status"] == "WAITING_FOR_USER"
+    progress = reopened.json()["progress_summary"]
+    assert progress["privilege_evidence"] == evidence_reference
+    assert "privilege_adjudication_review_batch_run_id" not in progress
+
+
+@pytest.mark.parametrize("has_search_index", [False, True])
 def test_create_privilege_program_all_matter_creates_named_ready_batch(
     client: TestClient,
     root_token: str,
     monkeypatch,
+    has_search_index: bool,
 ) -> None:
     created, _, matter, token = review_program_workspace(client, root_token)
     user_id = uuid.UUID(created["initial_admin"]["id"])
@@ -762,6 +801,21 @@ def test_create_privilege_program_all_matter_creates_named_ready_batch(
         )
         assert target is not None
         target_id = target.id
+        if has_search_index:
+            db.add(SearchIndexGeneration(
+                matter_id=uuid.UUID(matter["id"]), generation=1, index_name="matter-index-v1",
+                alias_name="matter-index", schema_hash="a" * 64, schema_snapshot={},
+                status="ACTIVE", document_count=len(document_ids),
+            ))
+            db.commit()
+
+    settings = get_settings().model_copy(update={"dbos_enabled": True, "search_enabled": True})
+    monkeypatch.setattr("app.privilege_review_programs.get_settings", lambda: settings)
+    enqueued = []
+    monkeypatch.setattr(
+        "app.workflows.dispatcher.enqueue_review_batch",
+        lambda _db, workflow_id, batch_id: enqueued.append((workflow_id, batch_id)),
+    )
 
     def store_artifact(**kwargs):
         return (
@@ -810,7 +864,8 @@ def test_create_privilege_program_all_matter_creates_named_ready_batch(
         assert batch.name == "Whole matter privilege review"
         assert batch.selection_type == "ALL_MATTER"
         assert batch.status == "READY"
-        assert batch.search_status == "NOT_CONFIGURED"
+        assert batch.search_status == ("QUEUED" if has_search_index else "NOT_CONFIGURED")
+        assert enqueued == ([(f"{batch.workflow_id}:search", str(batch.id))] if has_search_index else [])
         assert batch.document_count == len(document_ids)
         assert (
             db.scalar(
@@ -874,7 +929,7 @@ def test_privilege_definition_acceptance_targets_family_evidence_packets() -> No
     )
     assert human_title == "Review privilege recommendations"
     assert "not enabled yet" in human_explanation
-    assert [choice["key"] for choice in human_choices] == ["STOP"]
+    assert [choice["key"] for choice in human_choices] == ["REOPEN_ADJUDICATION", "STOP"]
 
 
 def test_latest_definition_assessment_reuses_frozen_accepted_provenance() -> None:

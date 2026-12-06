@@ -64,6 +64,32 @@ def _entity(client: TestClient, ctx: dict, **payload) -> dict:
     return response.json()
 
 
+def test_filter_proposed_entities_by_organization_category_before_pagination(
+    client: TestClient, root_token: str,
+) -> None:
+    _, token, matter_id = create_tenant_context(client, root_token)
+    ctx = {"token": token, "matter_id": matter_id}
+    _entity(client, ctx, entity_type="PERSON", display_name="A Person", status="PROPOSED")
+    _entity(client, ctx, entity_type="ORGANIZATION", display_name="A Corporation",
+            organization_category="CORPORATION", status="PROPOSED")
+    _entity(client, ctx, entity_type="ORGANIZATION", display_name="A Confirmed Firm",
+            organization_category="LAW_FIRM")
+    firms = [
+        _entity(client, ctx, entity_type="ORGANIZATION", display_name=name,
+                organization_category="LAW_FIRM", status="PROPOSED")
+        for name in ("B Firm", "C Firm")
+    ]
+
+    url = f"/v1/matters/{matter_id}/entities"
+    response = client.get(url, headers=auth(token), params={
+        "organization_category": "LAW_FIRM", "status": "PROPOSED", "limit": 1, "offset": 1,
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["total"] == 2
+    assert [entity["id"] for entity in response.json()["items"]] == [firms[1]["id"]]
+    assert client.get(url, headers=auth(token), params={"organization_category": "INVALID"}).status_code == 422
+
+
 def _fact_payload(ctx: dict, **overrides) -> dict:
     payload = {
         "summary": "Jane Smith approved a 5% price increase.",

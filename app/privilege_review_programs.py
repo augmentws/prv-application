@@ -22,6 +22,7 @@ from app.artifact_gateway import (
     store_workflow_artifact,
 )
 from app.audit import record_audit
+from app.config import get_settings
 from app.embeddings.configuration import canonical_hash
 from app.models import (
     Matter,
@@ -34,7 +35,9 @@ from app.models import (
     ReviewBatch,
     ReviewBatchDocument,
     ReviewProgram,
+    SearchIndexGeneration,
 )
+from app.review_batches import queue_privilege_population_search
 from artifact_service.schemas import WorkflowArtifactLineageInput
 from artifact_service.workflow_artifact_types import ArtifactType
 
@@ -293,6 +296,28 @@ def _identity_context_payload(
     return payload, lineage
 
 
+def freeze_privilege_adjudication_identity(
+    db: Session,
+    *,
+    matter: Matter,
+    program: ReviewProgram,
+    actor_user_id: uuid.UUID,
+    frozen_at: datetime,
+) -> dict[str, Any]:
+    payload, lineage = _identity_context_payload(db, matter=matter, program=program, frozen_at=frozen_at)
+    return _store_json_artifact(
+        payload=payload,
+        artifact_type=ArtifactType.PRIVILEGE_IDENTITY_CONTEXT,
+        matter=matter,
+        tenant_id=program.tenant_id,
+        program=program,
+        actor_user_id=actor_user_id,
+        filename=f"privilege-adjudication-identity-{program.id}.json",
+        metadata=payload["counts"],
+        lineage=lineage,
+    )
+
+
 def _population_payload(
     db: Session,
     *,
@@ -412,6 +437,14 @@ def _create_all_matter_review_batch(
                 for index, document_id in enumerate(page, start=1)
             ],
         )
+    settings = get_settings()
+    if settings.search_enabled and settings.dbos_enabled and db.scalar(
+        select(SearchIndexGeneration.id).where(
+            SearchIndexGeneration.matter_id == matter.id,
+            SearchIndexGeneration.status == "ACTIVE",
+        )
+    ):
+        queue_privilege_population_search(db, batch)
     return batch
 
 

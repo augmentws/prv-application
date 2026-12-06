@@ -48,6 +48,7 @@ from app.models import (
     WorkflowRun,
     utcnow,
 )
+from app.privilege_adjudication_identity import ADJUDICATION_IDENTITY_INSTRUCTIONS
 from app.skill_execution import (
     PLATFORM_SKILL_INSTRUCTIONS,
     complete_skill_run,
@@ -82,6 +83,7 @@ def _prepare(db: Session, *, review_run: ReviewBatchRun, document: dict[str, Any
         assessment_id=_source_assessment_id(review_run),
         observations_artifact_id=uuid.UUID(str(document["observations_artifact_id"])),
         target_matter_document_id=uuid.UUID(str(document["matter_document_id"])),
+        privilege_review_run=review_run,
     )
 
 
@@ -89,6 +91,7 @@ def _model_packet_estimate(prepared) -> tuple[int, int]:
     by_id = {value.observation_id: value for value in prepared.observations.observations}
     request_count = 0
     estimated_bytes = 0
+    identity_bytes = len(json.dumps([value.model_dump(mode="json") for value in prepared.plan.identity_context]))
     for packet in prepared.plan.packets:
         if packet.deterministic_without_model:
             continue
@@ -104,6 +107,7 @@ def _model_packet_estimate(prepared) -> tuple[int, int]:
                 ).encode("utf-8")
             )
             + PROVIDER_BATCH_REQUEST_OVERHEAD_BYTES
+            + identity_bytes
         )
     return request_count, estimated_bytes
 
@@ -160,6 +164,7 @@ def plan_privilege_adjudication_batches(
     documents: list[dict[str, Any]],
     actor_user_id: uuid.UUID,
     settings: Settings,
+    planning_partition: str | None = None,
 ) -> dict[str, Any]:
     review_run = _review_run(db, review_batch_run_id)
     existing = list(
@@ -174,7 +179,11 @@ def plan_privilege_adjudication_batches(
         for value in existing
         if isinstance(value.manifest, dict)
         and value.manifest.get("mode") == PRIVILEGE_ADJUDICATION_BATCH_MODE
-        and value.status in {"QUEUED", "SUBMITTED", "RUNNING"}
+        and (
+            (value.manifest.get("planning_partition") == planning_partition)
+            if planning_partition is not None
+            else value.status in {"QUEUED", "SUBMITTED", "RUNNING"}
+        )
     ]
     if active:
         batched = {value for batch in active for value in batch.document_ids}
@@ -212,6 +221,16 @@ def plan_privilege_adjudication_batches(
         if resolved is None or request_count < 1:
             realtime.append(anchor_id)
             continue
+        if review_run.configuration_snapshot.get("adjudication_identity_context"):
+            existing_workflow_status = db.scalar(
+                select(WorkflowRun.status).where(
+                    WorkflowRun.dbos_workflow_id == f"definition-evidence-adjudication-shadow:{prepared.launch_key}"
+                )
+            )
+            if existing_workflow_status in {"COMPLETED", "COMPLETED_WITH_ERRORS"}:
+                # The immutable result can be reused in the real-time coordinator without a provider submission.
+                realtime.append(anchor_id)
+                continue
         _model_key, candidate_target = resolved
         if target is None:
             target = candidate_target
@@ -252,6 +271,7 @@ def plan_privilege_adjudication_batches(
             request_count=0,
             manifest={
                 "mode": PRIVILEGE_ADJUDICATION_BATCH_MODE,
+                "planning_partition": planning_partition,
                 "families": group,
             },
         )
@@ -291,10 +311,15 @@ def _managed_adjudicator(db: Session, prepared, workflow_run_id: uuid.UUID):
 
 def _structured_request(prepared, adjudicator, packet, *, run_id: str) -> StructuredModelRequest:
     model_call = adjudicator.prepare_model_call(prepared.plan, packet)
+    identity_instructions = (
+        (InstructionLayer("analysis_stage", ADJUDICATION_IDENTITY_INSTRUCTIONS),)
+        if prepared.plan.identity_context else ()
+    )
     return StructuredModelRequest(
         instruction_layers=(
             InstructionLayer("platform_security", PLATFORM_SKILL_INSTRUCTIONS),
             InstructionLayer("managed_skill", prepared.skill_version.instructions),
+            *identity_instructions,
         ),
         stable_context=model_call.stable_context,
         dynamic_input=model_call.dynamic_input,

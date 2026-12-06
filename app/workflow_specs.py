@@ -221,6 +221,22 @@ IDENTITY_DOMAIN_RECOMMENDATION_SPEC = WorkflowSpec(
     ),
 )
 
+LEGAL_TEAM_DISCOVERY_SPEC = WorkflowSpec(
+    key="legal_team_discovery_v1",
+    code_version="1",
+    name="Legal team discovery",
+    description="Finds cited legal roles in matter documents and resolves them to existing participant metadata.",
+    roles=(
+        WorkflowRoleSpec(
+            key="legal_role_extraction",
+            input_schema_key="legal_team_passages_v1",
+            output_schema_key="legal_team_roles_v1",
+            allowed_capabilities=frozenset({"structured_output"}),
+            allowed_tool_keys=frozenset(),
+        ),
+    ),
+)
+
 WORKFLOW_SPECS = {
     MATTER_DEFINITION_ASSESSMENT_SPEC.key: MATTER_DEFINITION_ASSESSMENT_SPEC,
     MATTER_DEFINITION_EVIDENCE_SHADOW_SPEC.key: MATTER_DEFINITION_EVIDENCE_SHADOW_SPEC,
@@ -232,6 +248,7 @@ WORKFLOW_SPECS = {
     FACT_SPECIFICATION_COMPILATION_SPEC.key: FACT_SPECIFICATION_COMPILATION_SPEC,
     FACT_DEVELOPMENT_SPEC.key: FACT_DEVELOPMENT_SPEC,
     IDENTITY_DOMAIN_RECOMMENDATION_SPEC.key: IDENTITY_DOMAIN_RECOMMENDATION_SPEC,
+    LEGAL_TEAM_DISCOVERY_SPEC.key: LEGAL_TEAM_DISCOVERY_SPEC,
 }
 
 

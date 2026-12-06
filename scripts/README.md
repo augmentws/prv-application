@@ -575,3 +575,13 @@ section with its inputs, outputs, side effects, prerequisites, safe/dry-run
 path, and Pipenv invocation. When adding an internal module or adapter, add it
 to the internal-module table and update the dataset import guide if its behavior
 is user-visible.
+
+### Recover partial privilege evidence batches
+
+For an active assessment whose older polling queue is delaying recovery, enqueue idempotent checks on the existing worker's separate status/finalization queues. This command never starts a worker, resubmits provider batches, resets the assessment, or forces its evidence step complete. The restarted worker must already have the partial-result recovery code. Preview recorded expired/cancelled batches without writing:
+
+```bash
+pipenv run python -m scripts.recover_privilege_evidence_batches --assessment-id ASSESSMENT_UUID
+```
+
+Add `--snapshot /path/to/provider-snapshot.json` to include expired, cancelled, or cancelling batches missing from stale application statuses. Snapshot assessment identity is validated, and all batch queries remain scoped to that assessment. Add `--execute` to enqueue the checks. Stable workflow IDs prevent duplicate admission, and completed recovery checkpoints are skipped. The worker rechecks provider status, waits for cancelling batches to become terminal, imports successful outputs, and retries only unsuccessful units through the pinned model's standard API. Application cancellation prevents recovery. The original workflow still owns document completion, the family merge, and the evidence stage's terminal projection. No schema migration or manual database patch is required; the execute command writes ordinary durable queue records.

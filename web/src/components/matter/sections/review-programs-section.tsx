@@ -3377,7 +3377,36 @@ function WholeCollectionScoringProgress({
   );
 }
 
-function PrivilegeEvidenceProgress({ run }: { run: ReviewProgramRunRead }) {
+export function ProviderPollingFreshness({ progress }: { progress: Record<string, unknown> }) {
+  const last = progress.provider_last_checked_at;
+  const oldest = progress.provider_oldest_active_check_at;
+  const stale = Number(progress.provider_stale_batch_count ?? 0);
+  const unpolled = Number(progress.provider_batch_unpolled_count ?? 0);
+  if (!last && !stale && !unpolled) return null;
+  return (
+    <div className="mt-2 space-y-1 text-xs text-muted-foreground" aria-live="polite">
+      {typeof last === "string" ? <p>Latest provider status check: {formatDateTime(last)}</p> : null}
+      {typeof oldest === "string" ? <p>Oldest active batch check: {formatDateTime(oldest)}</p> : null}
+      {stale > 0 ? <p>{stale.toLocaleString()} batch statuses are stale (over {Number(progress.provider_stale_after_seconds ?? 120).toLocaleString()} seconds since checking). Processing counts may be out of date.</p> : null}
+      {unpolled > 0 ? <p>{unpolled.toLocaleString()} submitted batches have not had their first status check yet.</p> : null}
+    </div>
+  );
+}
+
+export function PrivilegeBatchPlanningProgress({ progress }: { progress: Record<string, unknown> }) {
+  if (progress.planning_total_count === undefined) return null;
+  const completed = Number(progress.planning_completed_count ?? 0);
+  const total = Number(progress.planning_total_count ?? 0);
+  const unit = progress.planning_unit === "families" ? "families" : "documents";
+  return (
+    <p className="mb-3 text-sm" aria-live="polite">
+      Batch preparation: {completed.toLocaleString()} / {total.toLocaleString()} {unit} checked.
+      {progress.planning_complete ? " Preparation complete." : " Batches are submitted while preparation continues."}
+    </p>
+  );
+}
+
+export function PrivilegeEvidenceProgress({ run }: { run: ReviewProgramRunRead }) {
   const raw = run.progress_summary?.privilege_evidence;
   const progress =
     raw && typeof raw === "object" && !Array.isArray(raw)
@@ -3414,11 +3443,13 @@ function PrivilegeEvidenceProgress({ run }: { run: ReviewProgramRunRead }) {
           {draining
             ? "The parent stopped, but already-enqueued document work is still finishing. Wait for it to drain before retrying."
             : transportState === "WAITING_FOR_PROVIDER_BATCH"
-              ? "Evidence extraction is processing one cited-evidence result per frozen family group. Family totals update as each batch is finalized."
+              ? "Requests are being submitted to and processed by the language model provider. Family totals update after results are finalized and combined."
               : "Creating one shared cited-evidence result for each frozen family group. Document-level privilege recommendations are created in adjudication, not here."}
         </CardDescription>
       </CardHeader>
       <CardContent>
+        <PrivilegeBatchPlanningProgress progress={progress} />
+        <ProviderPollingFreshness progress={progress} />
         <div className="flex items-center justify-between gap-3 text-sm">
           <span className="font-medium">Family evidence created</span>
           <span className="tabular-nums">
@@ -3436,11 +3467,24 @@ function PrivilegeEvidenceProgress({ run }: { run: ReviewProgramRunRead }) {
           and retained for exception review
         </p>
         {providerBatchCount > 0 ? (
-          <p className="mt-1 text-xs text-muted-foreground">
-            Batches {providerBatchCompleted.toLocaleString()} /{" "}
-            {providerBatchCount.toLocaleString()} finalized
-          </p>
+          <div className="mt-3 space-y-1 text-sm" aria-live="polite">
+            <p>
+              {Number(progress.provider_batch_queued_count ?? 0).toLocaleString()} batches queued locally ·{" "}
+              {Number(progress.provider_batch_submitted_count ?? 0).toLocaleString()} submitted, awaiting provider results ·{" "}
+              {Number(progress.provider_batch_running_count ?? 0).toLocaleString()} last reported processing at provider
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Batches {providerBatchCompleted.toLocaleString()} /{" "}
+              {providerBatchCount.toLocaleString()} finalized
+            </p>
+          </div>
         ) : null}
+        <p className="mt-3 text-xs text-muted-foreground">
+          Documents: {Number(progress.queued_document_count ?? 0).toLocaleString()} queued ·{" "}
+          {Number(progress.in_progress_document_count ?? 0).toLocaleString()} in progress ·{" "}
+          {Number(progress.completed_document_count ?? 0).toLocaleString()} completed ·{" "}
+          {Number(progress.failed_document_count ?? 0).toLocaleString()} failed
+        </p>
       </CardContent>
     </Card>
   );
@@ -3496,6 +3540,8 @@ function PrivilegeAdjudicationProgress({
         </CardDescription>
       </CardHeader>
       <CardContent>
+        <PrivilegeBatchPlanningProgress progress={progress} />
+        <ProviderPollingFreshness progress={progress} />
         <div className="flex items-center justify-between gap-3 text-sm">
           <span className="font-medium">Recommendations created</span>
           <span className="tabular-nums">
@@ -8311,7 +8357,7 @@ function DefinitionSetupCard({
               onChange={(event) => setUseBatching(event.target.checked)}
               disabled={!canManage || busy}
             />
-            Use provider batching for this ad hoc assessment
+            Use language model batched requests
           </label>
           <label className="flex items-start gap-2 text-sm">
             <input

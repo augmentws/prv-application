@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { definitionAssessmentStageDisplayStatus, ReviewProgramsSection } from "@/components/matter/sections/review-programs-section";
+import { ProviderPollingFreshness, PrivilegeBatchPlanningProgress, PrivilegeEvidenceProgress, definitionAssessmentStageDisplayStatus, ReviewProgramsSection } from "@/components/matter/sections/review-programs-section";
 import { coreApi } from "@/lib/api-client";
 
 vi.mock("@/lib/api-client", () => ({ coreApi: vi.fn() }));
@@ -2445,4 +2445,33 @@ describe("ReviewProgramsSection", () => {
       reason: "Accepted after senior review.",
     });
   });
+});
+
+it("shows provider submission progress before families finish", () => {
+  render(<PrivilegeEvidenceProgress run={{ progress_summary: { privilege_evidence: {
+    state: "RUNNING", family_count: 9675, provider_batch_count: 377,
+    provider_batch_queued_count: 343, provider_batch_submitted_count: 34,
+    provider_batch_running_count: 0, provider_batch_unpolled_count: 34, in_progress_document_count: 1593,
+    queued_document_count: 16323,
+  } } } as never} />);
+  expect(screen.getByText(/343 batches queued locally/)).toHaveTextContent("34 submitted, awaiting provider results");
+  expect(screen.getByText(/Documents:/)).toHaveTextContent("1,593 in progress");
+  expect(screen.getByText(/0 families completed/)).toBeInTheDocument();
+  expect(screen.getByText(/34 submitted batches have not had their first status check/)).toBeInTheDocument();
+});
+
+it("shows batch preparation progress while submissions are already running", () => {
+  const { rerender } = render(<PrivilegeBatchPlanningProgress progress={{ planning_completed_count: 50, planning_total_count: 17916, planning_unit: "documents", planning_complete: false }} />);
+  expect(screen.getByText(/Batch preparation:/)).toHaveTextContent("50 / 17,916 documents checked.");
+  expect(screen.getByText(/Batch preparation:/)).toHaveTextContent("Batches are submitted while preparation continues.");
+  rerender(<PrivilegeBatchPlanningProgress progress={{ planning_completed_count: 50, planning_total_count: 50, planning_unit: "families", planning_complete: true }} />);
+  expect(screen.getByText(/Batch preparation:/)).toHaveTextContent("50 / 50 families checked. Preparation complete.");
+});
+
+it("flags stale provider status without implying provider inactivity", () => {
+  render(<ProviderPollingFreshness progress={{ provider_last_checked_at: "2026-12-01T18:00:00Z", provider_oldest_active_check_at: "2026-12-01T17:00:00Z", provider_stale_batch_count: 311, provider_stale_after_seconds: 120, provider_batch_unpolled_count: 2 }} />);
+  expect(screen.getByText(/Latest provider status check:/)).toBeInTheDocument();
+  expect(screen.getByText(/Oldest active batch check:/)).toBeInTheDocument();
+  expect(screen.getByText(/311 batch statuses are stale/)).toHaveTextContent("Processing counts may be out of date.");
+  expect(screen.getByText(/2 submitted batches have not had their first/)).toBeInTheDocument();
 });

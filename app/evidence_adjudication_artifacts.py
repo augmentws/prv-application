@@ -21,6 +21,7 @@ from app.evidence_first_contracts import (
     FrozenCriterionCatalog,
 )
 from app.model_execution import content_hash
+from app.privilege_adjudication_identity import ADJUDICATION_IDENTITY_INSTRUCTIONS, AdjudicationIdentitySignal
 from artifact_service.schemas import WorkflowArtifactLineageInput
 from artifact_service.workflow_artifact_types import ArtifactType
 
@@ -73,6 +74,7 @@ class CriterionAdjudicationPlan(BaseModel):
     unmapped_observation_count: int = Field(ge=0)
     role_binding: AnalysisRoleBinding
     packets: tuple[CriterionAdjudicationPacket, ...] = Field(min_length=1)
+    identity_context: tuple[AdjudicationIdentitySignal, ...] = Field(default=(), exclude_if=lambda value: not value)
     plan_hash: str = Field(min_length=64, max_length=64)
 
     @model_validator(mode="after")
@@ -187,11 +189,17 @@ def build_adjudication_plan(
     client_id: uuid.UUID,
     matter_id: uuid.UUID,
     matter_document_id: uuid.UUID,
+    identity_context: tuple[AdjudicationIdentitySignal, ...] = (),
 ) -> CriterionAdjudicationPlan:
     by_criterion: dict[str, list[str]] = defaultdict(list)
     for observation in observations.observations:
         by_criterion[observation.criterion_key].append(observation.observation_id)
     packets: list[dict] = []
+    identity_payload = [signal.model_dump(mode="json") for signal in identity_context]
+    identity_hash = (
+        content_hash({"signals": identity_payload, "instructions": ADJUDICATION_IDENTITY_INSTRUCTIONS})
+        if identity_payload else None
+    )
     ordinal = 1
     for criterion in catalog.criteria:
         if criterion.criterion_key == UNMAPPED_CRITERION_KEY:
@@ -215,6 +223,8 @@ def build_adjudication_plan(
                 "application_schema_hash": application_hash,
                 "provider_schema_hash": provider_hash,
             }
+            if identity_hash and shard:
+                identity["participant_identity_context_hash"] = identity_hash
             packets.append(
                 {
                     "unit_id": content_hash(identity),
@@ -246,6 +256,8 @@ def build_adjudication_plan(
         "role_binding": role_binding.model_dump(mode="json"),
         "packets": packets,
     }
+    if identity_payload:
+        payload["identity_context"] = identity_payload
     return CriterionAdjudicationPlan(**payload, plan_hash=content_hash(payload))
 
 

@@ -1,11 +1,15 @@
 import json
 import uuid
+from contextlib import contextmanager, nullcontext
 from types import SimpleNamespace
 
 import pyarrow.parquet as pq
+from dbos._error import DBOSMaxStepRetriesExceeded
+from sqlalchemy.exc import OperationalError
 
-from app.coding_comparisons import _agreement, _mapped_values, _reviewer_states, _summary, _write_parquet
+from app.coding_comparisons import _agreement, _mapped_values, _qa_states, _reviewer_states, _summary, _write_parquet
 from app.schemas import MatterCodingComparisonCreate
+from app.workflows.coding_comparisons import _comparison_failure_message
 from artifact_service.workflow_artifact_types import ArtifactType
 from artifact_service.workflow_artifacts import COLUMNAR_ARTIFACT_TYPES
 
@@ -20,6 +24,64 @@ def test_cross_field_mapping_normalizes_boolean_and_enum_values() -> None:
 
 def test_unmapped_values_are_not_silently_treated_as_negative() -> None:
     assert _mapped_values(["unexpected"], {"true": "PRIVILEGED"}) == ("UNMAPPED", [])
+
+
+def test_automated_source_resolves_per_document_after_closing_database(monkeypatch) -> None:
+    agreed, conflicted, incomplete, empty, missing = (uuid.uuid4() for _ in range(5))
+    runs = [uuid.uuid4(), uuid.uuid4()]
+    status_rows = [
+        (agreed, "COMPLETED"), (agreed, "COMPLETED"), (conflicted, "COMPLETED"),
+        (incomplete, "FAILED"), (empty, "COMPLETED"),
+    ]
+    value_rows = [
+        SimpleNamespace(matter_document_id=document_id, review_batch_run_id=run_id, value_text=value)
+        for document_id, run_id, value in [
+            (agreed, runs[0], "privileged"), (conflicted, runs[0], "privileged"),
+            (agreed, runs[1], "privileged"), (conflicted, runs[1], "not_privileged"),
+            (incomplete, runs[0], "needs_review"),
+        ]
+    ]
+    active = False
+
+    @contextmanager
+    def session_factory():
+        nonlocal active
+        active = True
+        try:
+            yield SimpleNamespace(
+                execute=lambda _: SimpleNamespace(all=lambda: status_rows),
+                scalars=lambda _: SimpleNamespace(all=lambda: value_rows),
+            )
+        finally:
+            active = False
+
+    def mapped_values(raw, mapping):
+        assert not active
+        return _mapped_values(raw, mapping)
+
+    monkeypatch.setattr("app.coding_comparisons._mapped_values", mapped_values)
+    states = _qa_states(
+        session_factory,
+        {agreed, conflicted, incomplete, empty, missing},
+        {"run_ids": list(map(str, runs)), "metadata_definition_id": str(uuid.uuid4())},
+    )
+    assert states[agreed]["value_keys"] == ["privileged"]
+    assert states[conflicted]["state"] == "CONFLICTED"
+    assert states[incomplete]["state"] == "INCOMPLETE"
+    assert states[empty] == {"state": "EVALUATED", "raw_value_keys": [], "value_keys": []}
+    assert states[missing]["state"] == "MISSING"
+
+
+def test_comparison_failure_exposes_database_diagnostic_without_query_details() -> None:
+    database_error = OperationalError(
+        "SELECT sensitive_columns FROM document_metadata_current",
+        {"document_id": "sensitive parameter"},
+        RuntimeError("terminating connection due to idle-in-transaction timeout"),
+    )
+    exhausted = DBOSMaxStepRetriesExceeded("build_artifact_backed_coding_comparison", 3, [database_error])
+    assert _comparison_failure_message(exhausted) == (
+        "Database error: terminating connection due to idle-in-transaction timeout"
+    )
 
 
 def test_reviewer_boolean_values_are_loaded_from_pinned_coding_and_mapped(monkeypatch) -> None:
@@ -44,7 +106,7 @@ def test_reviewer_boolean_values_are_loaded_from_pinned_coding_and_mapped(monkey
     monkeypatch.setattr("app.coding_comparisons.resolve_reviewer_coding_as_of", fake_resolve)
 
     states = _reviewer_states(
-        object(),
+        nullcontext,
         {privileged_id, not_privileged_id},
         {
             "metadata_definition_id": str(uuid.uuid4()),

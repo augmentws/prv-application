@@ -90,6 +90,7 @@ from app.classification_training_jobs import (
 from app.config import get_settings
 from app.document_metadata import event_value
 from app.embeddings.configuration import canonical_hash
+from app.evidence_adjudication_launcher import freeze_privilege_adjudication_configuration
 from app.job_executions import (
     ANALYSIS_TASK_BATCH_RUN_JOB_TYPE,
     CLASSIFICATION_SCORING_RUN_JOB_TYPE,
@@ -164,6 +165,7 @@ from app.notifications import (
 from app.privilege_evidence_context import PRIVILEGE_FAMILY_EVIDENCE_MODE
 from app.privilege_review_programs import (
     PrivilegeReviewFoundationError,
+    freeze_privilege_adjudication_identity,
     freeze_privilege_review_foundation,
 )
 from app.review_batch_comparisons import comparison_document_ids, iter_comparison_documents
@@ -465,8 +467,8 @@ def _action_contract(
         return (
             "Run privilege recommendations",
             (
-                "Convert each family's cited observations into one isolated privilege recommendation shared by its "
-                "in-scope documents. Recommendations are stored as isolated coding results on a new privilege-recommendations "
+                "Use the saved cited observations and match the latest confirmed identities to the archived email headers. "
+                "Recommendations are stored as isolated coding results on a new privilege-recommendations "
                 "Review Batch run, where they are available for batch review and statistics. They do not write the "
                 "operational privilege field. Evidence failures remain explicit exceptions for human review."
             ),
@@ -489,7 +491,14 @@ def _action_contract(
                 "The isolated recommendation batch is ready. Human review and promotion to the operational privilege "
                 "field are required next; that controlled review workflow is not enabled yet."
             ),
-            [stop],
+            [
+                {
+                    "key": "REOPEN_ADJUDICATION",
+                    "label": "Re-adjudicate with updated identities",
+                    "consequence": "Reuse the saved evidence and prepare a new recommendation run using current confirmed identities.",
+                },
+                stop,
+            ],
         )
     if stage.key == "QA_TASK_SETUP":
         if qa_setup_state == "READY_FOR_PUBLICATION":
@@ -2650,6 +2659,13 @@ def start_privilege_adjudication(
     configuration = current_review_program_version(db, program).configuration_snapshot
     privilege_review = configuration.get("privilege_review") or {}
     review_policy = str(privilege_review.get("review_policy") or "LLM_THEN_HUMAN")
+    evidence_packets = privilege_review.get("evidence_packets")
+    adjudication_identity_context = (
+        freeze_privilege_adjudication_identity(
+            db, matter=matter, program=program, actor_user_id=actor.id, frozen_at=attempt.started_at or utcnow(),
+        )
+        if evidence_packets else None
+    )
     source_documents = list(
         db.scalars(
             select(ReviewBatchRunDocument)
@@ -2659,6 +2675,11 @@ def start_privilege_adjudication(
     )
     if not source_documents:
         raise ReviewProgramError("Privilege evidence contains no documents to adjudicate")
+
+    try:
+        adjudication_configuration = freeze_privilege_adjudication_configuration(db, tenant_id=program.tenant_id)
+    except (ValueError, RuntimeError) as exc:
+        raise ReviewProgramError(f"Privilege adjudication configuration is unavailable: {exc}") from exc
 
     batch = ReviewBatch(
         id=uuid.uuid5(run.id, f"privilege-adjudication-batch-v5:{attempt.attempt}"),
@@ -2728,7 +2749,9 @@ def start_privilege_adjudication(
         binding_snapshot={},
         configuration_snapshot={
             "review_policy": review_policy,
-            "privilege_evidence_packets": privilege_review.get("evidence_packets"),
+            "privilege_adjudication_configuration": adjudication_configuration,
+            "privilege_evidence_packets": evidence_packets,
+            "adjudication_identity_context": adjudication_identity_context,
             "privilege_adjudication_transport": "PROVIDER_BATCH_DOCUMENT_CRITERIA_V2",
             "family_recommendation_policy": "DOCUMENT_SPECIFIC_V2",
             "screening_policy": "AFFIRMATIVE_SUPPORT_V2",
@@ -2755,10 +2778,12 @@ def start_privilege_adjudication(
             "source_evidence_review_batch_run_id": str(source_run.id),
             "target_metadata_definition_id": str(target.id),
             "review_policy": review_policy,
+            "privilege_adjudication_configuration": adjudication_configuration,
             "privilege_adjudication_transport": "PROVIDER_BATCH_DOCUMENT_CRITERIA_V2",
             "family_recommendation_policy": "DOCUMENT_SPECIFIC_V2",
             "screening_policy": "AFFIRMATIVE_SUPPORT_V2",
-            "privilege_evidence_packets": privilege_review.get("evidence_packets"),
+            "privilege_evidence_packets": evidence_packets,
+            "adjudication_identity_context": adjudication_identity_context,
             "recommendation_mapping": {
                 "RESPONSIVE": "privileged",
                 "NON_RESPONSIVE": "not_privileged",
@@ -5706,6 +5731,13 @@ def process_review_program_event(
                 attempt=attempt,
                 actor=adjudication_actor,
             )
+        elif action.stage_key == "PRIVILEGE_HUMAN_REVIEW" and choice == "REOPEN_ADJUDICATION":
+            _complete_action_attempt(attempt, action)
+            progress = dict(run.progress_summary or {})
+            progress.pop("privilege_adjudication_review_batch_run_id", None)
+            progress.pop("privilege_adjudication", None)
+            run.progress_summary = progress
+            _activate_stage_by_key(db, program=program, run=run, stage_key="PRIVILEGE_ADJUDICATION")
         elif action.stage_key == "QA_TASK_SETUP" and choice == "GENERATE":
             attempt.status = "RUNNING"
             run.status = "RUNNING"

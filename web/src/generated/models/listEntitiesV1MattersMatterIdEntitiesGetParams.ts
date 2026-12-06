@@ -5,6 +5,7 @@
  * Phase-one Core API for authentication, hierarchical tenants, clients, matters, and matter metadata definitions.
  * OpenAPI spec version: 0.1.0
  */
+import type { ListEntitiesV1MattersMatterIdEntitiesGetOrganizationCategory } from './listEntitiesV1MattersMatterIdEntitiesGetOrganizationCategory';
 
 export type ListEntitiesV1MattersMatterIdEntitiesGetParams = {
 q?: string | null;
@@ -19,4 +20,5 @@ limit?: number;
  * @minimum 0
  */
 offset?: number;
+organization_category?: ListEntitiesV1MattersMatterIdEntitiesGetOrganizationCategory;
 };

@@ -2,14 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
 import logging
+import threading
+import time
 import uuid
 from collections import defaultdict
+from contextlib import contextmanager
+from copy import deepcopy
 from datetime import datetime, timezone
 from typing import Any
 
-from sqlalchemy import select
+from openai import APIConnectionError
+from pydantic_ai.exceptions import ModelHTTPError
+from sqlalchemy import or_, select, text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -27,7 +35,7 @@ from app.evidence_first_launcher import (
     initialize_prepared_evidence_shadow,
 )
 from app.evidence_first_managed import ManagedEvidenceUnitExtractor
-from app.evidence_first_shadow import WorkflowEvidenceShadowArtifactRepository
+from app.evidence_first_shadow import WorkflowEvidenceShadowArtifactRepository, execute_evidence_unit
 from app.execution_accounting import ProviderUsageContext, persist_model_invocations, refresh_skill_run_usage
 from app.model_batching import BatchModelRequest, get_batch_adapter, resolve_batch_target
 from app.model_execution import (
@@ -58,6 +66,82 @@ logger = logging.getLogger(__name__)
 
 PRIVILEGE_BATCH_MANIFEST_MODE = "PRIVILEGE_FAMILY_EVIDENCE_UNITS_V1"
 PRIVILEGE_BATCH_FINALIZATION_CHECKPOINT_SIZE = 10
+RECOVERABLE_PROVIDER_STATES = {"JOB_STATE_EXPIRED", "JOB_STATE_CANCELLED"}
+_RECOVERY_LOCK = threading.Lock()
+_RECOVERING_BATCHES: dict[uuid.UUID, Any] = {}
+
+
+@contextmanager
+def _expired_recovery_guard(db: Session, batch_id: uuid.UUID):
+    """Serialize recovery across commits and worker processes, without a long transaction."""
+    if db.get_bind().dialect.name != "postgresql":
+        with _RECOVERY_LOCK:
+            lock = _RECOVERING_BATCHES.setdefault(batch_id, threading.Lock())
+        with lock:
+            yield
+        return
+    key = int.from_bytes(hashlib.sha256(f"privilege-expired:{batch_id}".encode()).digest()[:8], "big") & ((1 << 63) - 1)
+    deadline = time.monotonic() + 300
+    while True:
+        with db.get_bind().connect().execution_options(isolation_level="AUTOCOMMIT") as connection:
+            acquired = connection.execute(text("SELECT pg_try_advisory_lock(:key)"), {"key": key}).scalar()
+            if acquired:
+                try:
+                    yield
+                finally:
+                    connection.execute(text("SELECT pg_advisory_unlock(:key)"), {"key": key})
+                return
+        # Concurrent legacy document fallbacks can target the same batch. They
+        # must not exhaust the database pool while waiting for its recovery.
+        if time.monotonic() >= deadline:
+            raise RuntimeError("Timed out waiting for expired batch recovery")
+        time.sleep(1)
+
+
+class _TransientRecoveryError(RuntimeError):
+    retryable = True
+    code = "PROVIDER_RECOVERY_TRANSIENT_ERROR"
+
+
+async def _execute_recovery_unit(plan, unit, *, repository, extractor):
+    async def call(plan, unit, attempt):
+        try:
+            return await extractor(plan, unit, attempt)
+        except (ModelHTTPError, APIConnectionError, TimeoutError) as exc:
+            if isinstance(exc, ModelHTTPError) and exc.status_code != 429 and exc.status_code < 500:
+                raise
+            if attempt < 3:
+                await asyncio.sleep(2 ** attempt)
+            raise _TransientRecoveryError(str(exc)) from exc
+
+    return await execute_evidence_unit(
+        plan, unit, repository=repository, extractor=call, max_attempts_per_unit=3,
+    )
+
+
+def _recover_batch_unit(db: Session, *, batch, item, actor_user_id: uuid.UUID) -> dict[str, Any]:
+    prepared = _prepared_extraction(
+        db, assessment_id=str(batch.assessment_run_id), document_id=str(item["document_id"]),
+        actor_user_id=str(actor_user_id),
+    )
+    workflow, _step, value, extractor = _extractor(db, prepared, uuid.UUID(str(item["workflow_run_id"])))
+    unit = next((unit for unit in value.plan.extraction_units if unit.unit_id == item["unit_id"]), None)
+    if unit is None or value.plan.plan_hash != item["plan_hash"]:
+        raise ValueError("Recovery unit no longer matches its immutable plan")
+    if prepared.resolved_model != f"{batch.provider}:{batch.model}":
+        raise ValueError("Recovery model no longer matches the original provider batch")
+    repository = WorkflowEvidenceShadowArtifactRepository(
+        actor_user_id=workflow.initiated_by_user_id, producer_run_id=workflow.id,
+    )
+    outcome = asyncio.run(_execute_recovery_unit(value.plan, unit, repository=repository, extractor=extractor))
+    latest = outcome.results[-1] if outcome.results else None
+    if latest is None:
+        raise ValueError("Recovery produced no extraction-unit outcome")
+    db.commit()
+    return {
+        "status": latest.status, "attempt": latest.attempt, "error": latest.error_message,
+        "invocation_ids": [str(value) for value in latest.invocation_ids], "reused": outcome.reused,
+    }
 
 
 def _refresh_transport_progress(db: Session, assessment: MatterDefinitionAssessmentRun) -> None:
@@ -155,6 +239,7 @@ def plan_privilege_evidence_batches(
     document_ids: list[uuid.UUID],
     actor_user_id: uuid.UUID,
     settings: Settings,
+    planning_partition: str | None = None,
 ) -> dict[str, Any]:
     assessment = db.get(MatterDefinitionAssessmentRun, assessment_id)
     if assessment is None or assessment.review_batch_run_id is None:
@@ -192,7 +277,11 @@ def plan_privilege_evidence_batches(
         for batch in existing
         if isinstance(batch.manifest, dict)
         and batch.manifest.get("mode") == PRIVILEGE_BATCH_MANIFEST_MODE
-        and batch.status in {"QUEUED", "SUBMITTED", "RUNNING"}
+        and (
+            (batch.manifest.get("planning_partition") == planning_partition)
+            if planning_partition is not None
+            else batch.status in {"QUEUED", "SUBMITTED", "RUNNING"}
+        )
     ]
     if privilege_existing:
         batched = {value for batch in privilege_existing for value in batch.document_ids}
@@ -258,7 +347,7 @@ def plan_privilege_evidence_batches(
             provider=target.provider,
             model=target.model,
             request_count=0,
-            manifest={"mode": PRIVILEGE_BATCH_MANIFEST_MODE},
+            manifest={"mode": PRIVILEGE_BATCH_MANIFEST_MODE, "planning_partition": planning_partition},
         )
         db.add(batch)
         provider_batches.append(batch)
@@ -464,6 +553,7 @@ def submit_privilege_evidence_batch(
     batch.status = "SUBMITTED"
     batch.request_count = len(requests)
     batch.manifest = {
+        **(batch.manifest or {}),
         "mode": PRIVILEGE_BATCH_MANIFEST_MODE,
         "display_name": display_name,
         "requests": manifest,
@@ -567,9 +657,12 @@ def _apply_batch_unit(
         actor_user_id=workflow.initiated_by_user_id,
         producer_run_id=workflow.id,
     )
-    existing = repository.load_attempt(value.plan, unit, 1)
-    if existing is not None and existing[0].status in {"COMPLETED", "COMPLETED_WITH_ADJUSTMENTS"}:
-        return
+    for attempt in range(1, 4):
+        existing = repository.load_attempt(value.plan, unit, attempt)
+        if existing is None:
+            break
+        if existing[0].status in {"COMPLETED", "COMPLETED_WITH_ADJUSTMENTS"}:
+            return
     skill_run = db.get(SkillRun, uuid.UUID(str(item["skill_run_id"])))
     if skill_run is None:
         raise ValueError("Privilege provider batch skill run is unavailable")
@@ -584,7 +677,7 @@ def _apply_batch_unit(
         raise TypeError("Provider Batch API extraction result is not a JSON object")
     capture = extractor.normalize_model_output(value.plan, unit, raw_output)
     now = datetime.now(timezone.utc)
-    if skill_run.status == "RUNNING":
+    if skill_run.status != "COMPLETED":
         persist_model_invocations(
             db,
             (
@@ -607,6 +700,8 @@ def _apply_batch_unit(
             skill_run_id=skill_run.id,
             usage_context=_usage_context(workflow, str(batch.provider_batch_id)),
         )
+        skill_run.error_code = None
+        skill_run.error_message = None
         complete_skill_run(db, skill_run, refresh_workflow_usage=False)
     adjustments = tuple(
         EvidenceUnitAdjustment(
@@ -676,16 +771,22 @@ def finalize_privilege_evidence_batch(
     *,
     batch_id: uuid.UUID,
     actor_user_id: uuid.UUID,
+    recover_expired: bool = False,
 ) -> dict[str, Any]:
     batch = db.get(MatterDefinitionAssessmentProviderBatch, batch_id)
     if batch is None or not batch.provider_batch_id:
         raise ValueError("Privilege evidence provider batch has not been submitted")
     state, responses = get_batch_adapter(batch.provider).results(batch.provider_batch_id)
-    if state not in SUCCESS_PROVIDER_STATES:
+    recovering = recover_expired and state in RECOVERABLE_PROVIDER_STATES
+    if state not in SUCCESS_PROVIDER_STATES and not recovering:
         raise ValueError(f"Privilege evidence provider batch is not ready: {state}")
+    assessment = db.get(MatterDefinitionAssessmentRun, batch.assessment_run_id)
+    if assessment is None or assessment.status == "CANCELED":
+        raise ValueError("Privilege evidence assessment is unavailable or canceled")
     response_by_id = {item.custom_id: item for item in responses if item.custom_id}
     manifest = batch.manifest.get("requests", []) if isinstance(batch.manifest, dict) else []
     fallback_documents: set[str] = set()
+    recovery_items = []
     changed = 0
     for item in manifest:
         try:
@@ -709,12 +810,58 @@ def finalize_privilege_evidence_batch(
             )
             _fail_batch_skill_run(db, item, exc)
             fallback_documents.add(str(item["document_id"]))
+            recovery_items.append((item, str(exc)[:4000]))
         changed += 1
         if changed >= PRIVILEGE_BATCH_FINALIZATION_CHECKPOINT_SIZE:
             db.commit()
             changed = 0
     if changed:
         db.commit()
+
+    # Import every usable provider result before making any regular API calls.
+    # Unit artifacts checkpoint successful calls, including a crash before the
+    # recovery manifest checkpoint. The original manifest and provider IDs stay intact.
+    recovery_failures: set[str] = set()
+    if recovering:
+        recovery = dict((batch.manifest or {}).get("expired_recovery") or {})
+        if recovery.get("status") == "COMPLETED":
+            return {"completed": recovery.get("completed_document_count", 0), "fallback_document_ids": []}
+        requests = dict(recovery.get("requests") or {})
+        pending_ids = {str(item["custom_id"]) for item, _error in recovery_items}
+        for item in manifest:
+            prior = requests.get(str(item["custom_id"])) or {}
+            if prior.get("status") == "PENDING" and str(item["custom_id"]) not in pending_ids:
+                recovery_items.append((item, prior.get("provider_error", "Interrupted recovery")))
+        for item, error in recovery_items:
+            requests.setdefault(str(item["custom_id"]), {"status": "PENDING", "provider_error": error})
+        recovery.update(status="RUNNING", transport="STANDARD_API", provider_terminal_state=state, requests=requests)
+        recovery.setdefault("started_at", utcnow().isoformat())
+        batch.manifest = {**batch.manifest, "expired_recovery": deepcopy(recovery)}
+        batch.status = "RUNNING"
+        batch.completed_at = None
+        db.commit()
+        for item, error in recovery_items:
+            db.refresh(assessment)
+            if assessment.status == "CANCELED":
+                raise ValueError("Privilege evidence assessment was canceled during recovery")
+            custom_id = str(item["custom_id"])
+            prior = requests.get(custom_id) or {}
+            # A terminal recovery failure is an exception, not another implicit retry budget.
+            if prior.get("status") == "FAILED":
+                result = prior
+            else:
+                result = _recover_batch_unit(db, batch=batch, item=item, actor_user_id=actor_user_id)
+            requests[custom_id] = {**result, "provider_error": prior.get("provider_error", error)}
+            if result["status"] not in {"COMPLETED", "COMPLETED_WITH_ADJUSTMENTS"}:
+                recovery_failures.add(str(item["document_id"]))
+            recovery.update(
+                requests=requests,
+                completed_request_count=sum(r["status"] in {"COMPLETED", "COMPLETED_WITH_ADJUSTMENTS"} for r in requests.values()),
+                failed_request_count=sum(r["status"] not in {"COMPLETED", "COMPLETED_WITH_ADJUSTMENTS"} for r in requests.values()),
+            )
+            batch.manifest = {**batch.manifest, "expired_recovery": deepcopy(recovery)}
+            db.commit()
+        fallback_documents = set(recovery_failures)
 
     entries_by_document: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for item in manifest:
@@ -763,27 +910,77 @@ def finalize_privilege_evidence_batch(
     for raw_document_id in fallback_documents:
         row = db.get(ReviewBatchRunDocument, (batch.review_batch_run_id, uuid.UUID(raw_document_id)))
         if row is not None and row.status not in {"COMPLETED", "SKIPPED"}:
-            row.status = "QUEUED"
-            row.completed_at = None
-            row.failure_code = None
-            row.failure_message = None
+            row.status = "FAILED" if recovering else "QUEUED"
+            row.completed_at = utcnow() if recovering else None
+            row.failure_code = (
+                "CANCELLED_BATCH_RECOVERY_INCOMPLETE" if state == "JOB_STATE_CANCELLED"
+                else "EXPIRED_BATCH_RECOVERY_INCOMPLETE"
+            ) if recovering else None
+            row.failure_message = "Standard API recovery did not produce complete evidence" if recovering else None
+            row.failure_retriable = False if recovering else row.failure_retriable
     batch = db.get(MatterDefinitionAssessmentProviderBatch, batch_id)
     batch.provider_status = state
     batch.status = "COMPLETED_WITH_ERRORS" if fallback_documents else "COMPLETED"
     batch.error_message = (
-        f"{len(fallback_documents)} documents require real-time extraction fallback"
+        f"{len(fallback_documents)} documents {'remain incomplete after standard API recovery' if recovering else 'require real-time extraction fallback'}"
         if fallback_documents
         else None
     )
     batch.completed_at = utcnow()
+    if recovering:
+        recovery.update(status="COMPLETED", completed_at=utcnow().isoformat(), completed_document_count=completed)
+        batch.manifest = {**batch.manifest, "expired_recovery": deepcopy(recovery)}
     assessment = db.get(MatterDefinitionAssessmentRun, batch.assessment_run_id)
     if assessment is not None:
         _refresh_transport_progress(db, assessment)
     db.commit()
     return {
         "completed": completed,
-        "fallback_document_ids": sorted(fallback_documents),
+        "fallback_document_ids": [] if recovering else sorted(fallback_documents),
     }
+
+
+def recover_expired_privilege_evidence_batch(db: Session, *, batch_id: uuid.UUID) -> dict[str, Any]:
+    """Recover expired or provider-cancelled batches; keep the name for durable callers.
+
+    The existing expired_recovery manifest key and lock namespace are retained
+    so checkpoints remain compatible with workers already running recovery.
+    Application cancellation is checked separately and never starts recovery.
+    """
+    db.commit()  # Release the caller's read connection before waiting for a recovery guard.
+    with _expired_recovery_guard(db, batch_id):
+        batch = db.get(MatterDefinitionAssessmentProviderBatch, batch_id, populate_existing=True)
+        if batch is None or batch.provider_status not in RECOVERABLE_PROVIDER_STATES:
+            raise ValueError("Only an expired or cancelled privilege evidence batch can be recovered")
+        recovery = (batch.manifest or {}).get("expired_recovery") or {}
+        if recovery.get("status") == "COMPLETED":
+            return {"completed": recovery.get("completed_document_count", 0), "fallback_document_ids": []}
+        assessment = db.get(MatterDefinitionAssessmentRun, batch.assessment_run_id)
+        workflow = db.get(WorkflowRun, assessment.workflow_run_id) if assessment else None
+        if workflow is None:
+            raise ValueError("Privilege evidence recovery workflow is unavailable")
+        return finalize_privilege_evidence_batch(
+            db, batch_id=batch_id, actor_user_id=workflow.initiated_by_user_id, recover_expired=True,
+        )
+
+
+def recover_expired_batches_for_document(db: Session, *, assessment_id: uuid.UUID, document_id: str) -> None:
+    """Catch up partial terminal batches handed to fallback before deployment."""
+    batches = list(db.scalars(select(MatterDefinitionAssessmentProviderBatch).where(
+        MatterDefinitionAssessmentProviderBatch.assessment_run_id == assessment_id,
+        or_(
+            MatterDefinitionAssessmentProviderBatch.provider_status.in_(RECOVERABLE_PROVIDER_STATES),
+            MatterDefinitionAssessmentProviderBatch.status == "FAILED",
+        ),
+    )))
+    for batch in batches:
+        if document_id in batch.document_ids and (batch.manifest or {}).get("mode") == PRIVILEGE_BATCH_MANIFEST_MODE:
+            # Earlier transport failures can leave an accepted remote job with a
+            # stale local status. Reconcile it before treating it as real-time work.
+            if batch.provider_batch_id and batch.provider_status not in TERMINAL_PROVIDER_STATES:
+                poll_privilege_evidence_batch(db, batch.id)
+            if batch.provider_status in RECOVERABLE_PROVIDER_STATES:
+                recover_expired_privilege_evidence_batch(db, batch_id=batch.id)
 
 
 def fail_privilege_evidence_batch_to_fallback(
@@ -795,6 +992,8 @@ def fail_privilege_evidence_batch_to_fallback(
     batch = db.get(MatterDefinitionAssessmentProviderBatch, batch_id)
     if batch is None:
         return []
+    if batch.provider_status in RECOVERABLE_PROVIDER_STATES:
+        return recover_expired_privilege_evidence_batch(db, batch_id=batch_id)["fallback_document_ids"]
     manifest_value = batch.manifest if isinstance(batch.manifest, dict) else {}
     display_name = manifest_value.get("display_name")
     if not batch.provider_batch_id and isinstance(display_name, str):

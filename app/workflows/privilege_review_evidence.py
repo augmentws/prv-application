@@ -9,7 +9,7 @@ from hashlib import sha256
 from io import BytesIO
 from typing import Any
 
-from dbos import DBOS, Queue, SetWorkflowID
+from dbos import DBOS, Queue, SetEnqueueOptions, SetWorkflowID
 from sqlalchemy import func, select
 
 from app.artifact_gateway import (
@@ -55,6 +55,7 @@ from app.workflows.evidence_assessments import (
     finalize_extraction_fanout,
     prepare_extraction_fanout,
 )
+from app.workflows.privilege_batch_planning import await_provider_batch_result, checkpoint_batch_planning
 from artifact_service.workflow_artifact_types import ArtifactType
 
 logger = logging.getLogger(__name__)
@@ -65,7 +66,13 @@ PRIVILEGE_EVIDENCE_DOCUMENT_QUEUE = Queue(
     global_concurrency=get_settings().definition_assessment_evidence_document_concurrency,
 )
 PRIVILEGE_EVIDENCE_CHUNK_QUEUE = Queue("privilege-review-evidence-chunks", global_concurrency=4)
+PRIVILEGE_EVIDENCE_SUBMISSION_QUEUE = Queue(
+    "privilege-review-evidence-submissions",
+    global_concurrency=get_settings().definition_assessment_provider_batch_concurrency,
+)
 PRIVILEGE_EVIDENCE_PROVIDER_QUEUE = Queue("privilege-review-evidence-provider-batches", global_concurrency=4)
+PRIVILEGE_EVIDENCE_POLL_QUEUE = Queue("privilege-evidence-status-checks", global_concurrency=4)
+PRIVILEGE_EVIDENCE_FINALIZATION_QUEUE = Queue("privilege-evidence-finalization", global_concurrency=4)
 DOCUMENT_CHUNK_SIZE = 100
 
 
@@ -800,6 +807,292 @@ def privilege_review_evidence_workflow(
         for offset in range(0, len(fallback_document_ids), DOCUMENT_CHUNK_SIZE):
             chunk_ordinal = (offset // DOCUMENT_CHUNK_SIZE) + 1
             with SetWorkflowID(f"privilege-evidence-v4-fallback-chunk:{assessment_id}:{chunk_ordinal}"):
+                chunk_handles.append(
+                    PRIVILEGE_EVIDENCE_CHUNK_QUEUE.enqueue(
+                        chunk_workflow,
+                        assessment_id,
+                        actor_user_id,
+                        fallback_document_ids[offset : offset + DOCUMENT_CHUNK_SIZE],
+                        chunk_ordinal,
+                    )
+                )
+        for handle in chunk_handles:
+            handle.get_result()
+        merge_family_evidence(assessment_id, actor_user_id)
+        checkpoint_chunk_without_stopping(assessment_id, len(chunk_handles) + 1)
+        complete(assessment_id)
+    except Exception as exc:
+        logger.exception("Privilege Review evidence failed assessment_id=%s", assessment_id)
+        fail(assessment_id, " ".join(str(exc).split()) or type(exc).__name__)
+        raise
+
+
+@DBOS.workflow(name="privilege_review_evidence_submit_batch_v1")
+def submit_batch_workflow(batch_id: str, actor_user_id: str, poll_seconds: float) -> dict[str, Any]:
+    """Release the submission slot before waiting for remote completion."""
+    try:
+        status = submit_provider_batch(batch_id, actor_user_id)
+    except Exception as exc:
+        logger.exception("Privilege evidence batch admission failed batch_id=%s", batch_id)
+        return {"fallback_document_ids": fallback_provider_batch(
+            batch_id, " ".join(str(exc).split()) or type(exc).__name__,
+        )}
+    if status not in TERMINAL_PROVIDER_STATES:
+        try:
+            poll_provider_batch(batch_id)
+        except Exception:
+            # A status-check outage must not discard an accepted remote job.
+            logger.exception("Initial evidence batch poll failed batch_id=%s", batch_id)
+    poll_workflow_id = f"privilege-evidence-v6-provider-batch:{batch_id}"
+    with SetWorkflowID(poll_workflow_id):
+        PRIVILEGE_EVIDENCE_PROVIDER_QUEUE.enqueue(
+            provider_batch_workflow, batch_id, actor_user_id, poll_seconds,
+        )
+    return {"poll_workflow_id": poll_workflow_id}
+
+
+@DBOS.workflow(name="privilege_review_evidence_v6")
+def privilege_review_evidence_workflow_v6(
+    assessment_id: str,
+    actor_user_id: str,
+    review_program_run_id: str,
+) -> None:
+    del review_program_run_id  # frozen in the assessment and used in the workflow ID
+    try:
+        activate_evidence_first_assessment(assessment_id, actor_user_id)
+        activate_records(assessment_id)
+        family_member_document_ids = load_family_member_ids(assessment_id, actor_user_id)
+        plan = plan_provider_batches(assessment_id, family_member_document_ids, actor_user_id)
+        fallback_document_ids = list(plan["realtime_document_ids"])
+        submission_handles = []
+        poll_seconds = get_settings().definition_assessment_provider_batch_poll_seconds
+        for batch_id in plan["provider_batch_ids"]:
+            with SetWorkflowID(f"privilege-evidence-v6-submit:{batch_id}"):
+                submission_handles.append(PRIVILEGE_EVIDENCE_SUBMISSION_QUEUE.enqueue(
+                    submit_batch_workflow, batch_id, actor_user_id, poll_seconds,
+                ))
+        poll_workflow_ids = []
+        for handle in submission_handles:
+            result = handle.get_result()
+            fallback_document_ids.extend(result.get("fallback_document_ids") or [])
+            if result.get("poll_workflow_id"):
+                poll_workflow_ids.append(result["poll_workflow_id"])
+        for workflow_id in poll_workflow_ids:
+            result = DBOS.retrieve_workflow(workflow_id).get_result()
+            fallback_document_ids.extend(result.get("fallback_document_ids") or [])
+        fallback_document_ids = list(dict.fromkeys(fallback_document_ids))
+        checkpoint_chunk_without_stopping(assessment_id, 0)
+        chunk_handles = []
+        for offset in range(0, len(fallback_document_ids), DOCUMENT_CHUNK_SIZE):
+            chunk_ordinal = (offset // DOCUMENT_CHUNK_SIZE) + 1
+            with SetWorkflowID(f"privilege-evidence-v6-fallback-chunk:{assessment_id}:{chunk_ordinal}"):
+                chunk_handles.append(
+                    PRIVILEGE_EVIDENCE_CHUNK_QUEUE.enqueue(
+                        chunk_workflow,
+                        assessment_id,
+                        actor_user_id,
+                        fallback_document_ids[offset : offset + DOCUMENT_CHUNK_SIZE],
+                        chunk_ordinal,
+                    )
+                )
+        for handle in chunk_handles:
+            handle.get_result()
+        merge_family_evidence(assessment_id, actor_user_id)
+        checkpoint_chunk_without_stopping(assessment_id, len(chunk_handles) + 1)
+        complete(assessment_id)
+    except Exception as exc:
+        logger.exception("Privilege Review evidence failed assessment_id=%s", assessment_id)
+        fail(assessment_id, " ".join(str(exc).split()) or type(exc).__name__)
+        raise
+
+
+@DBOS.step(name="plan_privilege_evidence_window_v1", retries_allowed=True, max_attempts=3)
+def plan_provider_batch_window(
+    assessment_id: str, document_ids: list[str], actor_user_id: str,
+    offset: int, total: int,
+) -> dict[str, Any]:
+    with SessionLocal() as db:
+        assessment = db.get(MatterDefinitionAssessmentRun, uuid.UUID(assessment_id))
+        if assessment is None or assessment.status == "CANCELED":
+            raise ValueError("Evidence assessment is unavailable or canceled")
+        if offset == 0:
+            checkpoint_batch_planning(
+                db, workflow_id=assessment.workflow_run_id, completed=0, total=total, unit="documents",
+            )
+        plan = plan_privilege_evidence_batches(
+            db, assessment_id=assessment.id,
+            document_ids=[uuid.UUID(value) for value in document_ids],
+            actor_user_id=uuid.UUID(actor_user_id), settings=get_settings(),
+            planning_partition=f"window-v1:{offset}",
+        )
+        checkpoint_batch_planning(
+            db, workflow_id=assessment.workflow_run_id,
+            completed=offset + len(document_ids), total=total, unit="documents",
+        )
+        return plan
+
+
+@DBOS.workflow(name="privilege_review_evidence_v7")
+def privilege_review_evidence_workflow_v7(
+    assessment_id: str,
+    actor_user_id: str,
+    review_program_run_id: str,
+) -> None:
+    del review_program_run_id  # frozen in the assessment and used in the workflow ID
+    try:
+        activate_evidence_first_assessment(assessment_id, actor_user_id)
+        activate_records(assessment_id)
+        family_member_document_ids = load_family_member_ids(assessment_id, actor_user_id)
+        fallback_document_ids = []
+        submission_handles = []
+        poll_seconds = get_settings().definition_assessment_provider_batch_poll_seconds
+        window_size = get_settings().definition_assessment_provider_batch_size
+        for offset in range(0, len(family_member_document_ids), window_size):
+            plan = plan_provider_batch_window(
+                assessment_id, family_member_document_ids[offset:offset + window_size],
+                actor_user_id, offset, len(family_member_document_ids),
+            )
+            fallback_document_ids.extend(plan["realtime_document_ids"])
+            for batch_id in plan["provider_batch_ids"]:
+                with SetWorkflowID(f"privilege-evidence-v7-submit:{batch_id}"):
+                    submission_handles.append(PRIVILEGE_EVIDENCE_SUBMISSION_QUEUE.enqueue(
+                        submit_batch_workflow, batch_id, actor_user_id, poll_seconds,
+                    ))
+        poll_workflow_ids = []
+        for handle in submission_handles:
+            result = handle.get_result()
+            fallback_document_ids.extend(result.get("fallback_document_ids") or [])
+            if result.get("poll_workflow_id"):
+                poll_workflow_ids.append(result["poll_workflow_id"])
+        for workflow_id in poll_workflow_ids:
+            result = DBOS.retrieve_workflow(workflow_id).get_result()
+            fallback_document_ids.extend(result.get("fallback_document_ids") or [])
+        fallback_document_ids = list(dict.fromkeys(fallback_document_ids))
+        checkpoint_chunk_without_stopping(assessment_id, 0)
+        chunk_handles = []
+        for offset in range(0, len(fallback_document_ids), DOCUMENT_CHUNK_SIZE):
+            chunk_ordinal = (offset // DOCUMENT_CHUNK_SIZE) + 1
+            with SetWorkflowID(f"privilege-evidence-v7-fallback-chunk:{assessment_id}:{chunk_ordinal}"):
+                chunk_handles.append(
+                    PRIVILEGE_EVIDENCE_CHUNK_QUEUE.enqueue(
+                        chunk_workflow,
+                        assessment_id,
+                        actor_user_id,
+                        fallback_document_ids[offset : offset + DOCUMENT_CHUNK_SIZE],
+                        chunk_ordinal,
+                    )
+                )
+        for handle in chunk_handles:
+            handle.get_result()
+        merge_family_evidence(assessment_id, actor_user_id)
+        checkpoint_chunk_without_stopping(assessment_id, len(chunk_handles) + 1)
+        complete(assessment_id)
+    except Exception as exc:
+        logger.exception("Privilege Review evidence failed assessment_id=%s", assessment_id)
+        fail(assessment_id, " ".join(str(exc).split()) or type(exc).__name__)
+        raise
+
+
+@DBOS.step(name="poll_privilege_evidence_once_v1", retries_allowed=False)
+def poll_provider_batch_once(batch_id: str) -> str:
+    with SessionLocal() as db:
+        return poll_privilege_evidence_batch(db, uuid.UUID(batch_id))
+
+
+@DBOS.workflow(name="privilege_evidence_status_check_v1")
+def provider_batch_status_check(batch_id: str, actor_user_id: str, poll_seconds: float, round_number: int = 0) -> dict[str, Any]:
+    try:
+        status = poll_provider_batch_once(batch_id)
+    except Exception:
+        # Leave accepted work intact; the next scheduled check retries the read.
+        logger.exception("Privilege evidence status check failed batch_id=%s", batch_id)
+        status = None
+    if status in TERMINAL_PROVIDER_STATES:
+        workflow_id = f"privilege-evidence-finalize:{batch_id}"
+        with SetWorkflowID(workflow_id):
+            PRIVILEGE_EVIDENCE_FINALIZATION_QUEUE.enqueue(
+                finalize_batch_workflow, batch_id, actor_user_id, status,
+            )
+        return {"finalization_workflow_id": workflow_id}
+    workflow_id = f"privilege-evidence-poll:{batch_id}:{round_number + 1}"
+    with SetWorkflowID(workflow_id), SetEnqueueOptions(delay_seconds=poll_seconds):
+        PRIVILEGE_EVIDENCE_POLL_QUEUE.enqueue(
+            provider_batch_status_check, batch_id, actor_user_id, poll_seconds, round_number + 1,
+        )
+    return {"next_poll_workflow_id": workflow_id}
+
+
+@DBOS.workflow(name="privilege_evidence_finalize_batch_v1")
+def finalize_batch_workflow(batch_id: str, actor_user_id: str, status: str) -> dict[str, Any]:
+    try:
+        if status not in SUCCESS_PROVIDER_STATES:
+            return {"fallback_document_ids": fallback_provider_batch(
+                batch_id, f"Privilege evidence provider batch ended in {status}",
+            )}
+        return finalize_provider_batch(batch_id, actor_user_id)
+    except Exception as exc:
+        logger.exception("Privilege evidence batch finalization failed batch_id=%s", batch_id)
+        return {"fallback_document_ids": fallback_provider_batch(
+            batch_id, " ".join(str(exc).split()) or type(exc).__name__,
+        )}
+
+
+@DBOS.workflow(name="privilege_evidence_submit_batch_v2")
+def submit_batch_workflow_v2(batch_id: str, actor_user_id: str, poll_seconds: float) -> dict[str, Any]:
+    try:
+        submit_provider_batch(batch_id, actor_user_id)
+    except Exception as exc:
+        logger.exception("Privilege evidence submission failed batch_id=%s", batch_id)
+        return {"fallback_document_ids": fallback_provider_batch(
+            batch_id, " ".join(str(exc).split()) or type(exc).__name__,
+        )}
+    workflow_id = f"privilege-evidence-poll:{batch_id}:0"
+    with SetWorkflowID(workflow_id):
+        PRIVILEGE_EVIDENCE_POLL_QUEUE.enqueue(provider_batch_status_check, batch_id, actor_user_id, poll_seconds, 0)
+    return {"poll_workflow_id": workflow_id}
+
+
+@DBOS.workflow(name="privilege_review_evidence_v8")
+def privilege_review_evidence_workflow_v8(
+    assessment_id: str,
+    actor_user_id: str,
+    review_program_run_id: str,
+) -> None:
+    del review_program_run_id  # frozen in the assessment and used in the workflow ID
+    try:
+        activate_evidence_first_assessment(assessment_id, actor_user_id)
+        activate_records(assessment_id)
+        family_member_document_ids = load_family_member_ids(assessment_id, actor_user_id)
+        fallback_document_ids = []
+        submission_handles = []
+        poll_seconds = get_settings().definition_assessment_provider_batch_poll_seconds
+        window_size = get_settings().definition_assessment_provider_batch_size
+        for offset in range(0, len(family_member_document_ids), window_size):
+            plan = plan_provider_batch_window(
+                assessment_id, family_member_document_ids[offset:offset + window_size],
+                actor_user_id, offset, len(family_member_document_ids),
+            )
+            fallback_document_ids.extend(plan["realtime_document_ids"])
+            for batch_id in plan["provider_batch_ids"]:
+                with SetWorkflowID(f"privilege-evidence-v8-submit:{batch_id}"):
+                    submission_handles.append(PRIVILEGE_EVIDENCE_SUBMISSION_QUEUE.enqueue(
+                        submit_batch_workflow_v2, batch_id, actor_user_id, poll_seconds,
+                    ))
+        poll_workflow_ids = []
+        for handle in submission_handles:
+            result = handle.get_result()
+            fallback_document_ids.extend(result.get("fallback_document_ids") or [])
+            if result.get("poll_workflow_id"):
+                poll_workflow_ids.append(result["poll_workflow_id"])
+        for workflow_id in poll_workflow_ids:
+            result = await_provider_batch_result(workflow_id)
+            fallback_document_ids.extend(result.get("fallback_document_ids") or [])
+        fallback_document_ids = list(dict.fromkeys(fallback_document_ids))
+        checkpoint_chunk_without_stopping(assessment_id, 0)
+        chunk_handles = []
+        for offset in range(0, len(fallback_document_ids), DOCUMENT_CHUNK_SIZE):
+            chunk_ordinal = (offset // DOCUMENT_CHUNK_SIZE) + 1
+            with SetWorkflowID(f"privilege-evidence-v8-fallback-chunk:{assessment_id}:{chunk_ordinal}"):
                 chunk_handles.append(
                     PRIVILEGE_EVIDENCE_CHUNK_QUEUE.enqueue(
                         chunk_workflow,

@@ -19,6 +19,7 @@ const SECTION_HELP: Partial<Record<MatterSection, HelpTopic>> = {
   "facts-timeline": "facts",
   entities: "entities",
   "entities-proposed": "entities",
+  "entities-identity-analysis": "entities",
   classification: "classification",
   jobs: "matterJobs",
   usage: "tokenUsage",

@@ -228,7 +228,7 @@ export function MatterCodingComparisons({ matterId, batchesHref }: { matterId: s
   function submit() {
     const sources: MatterCodingComparisonSource[] = [];
     if (qaRunIds.length && qaField) {
-      sources.push({ source_id: "qa", source_type: "QA_RUN_GROUP", label: "Q&A coding", metadata_definition_id: qaField.id, run_ids: qaRunIds, value_mapping: sourceMapping(mappingState, "qa", qaField) });
+      sources.push({ source_id: "qa", source_type: "QA_RUN_GROUP", label: "Automated Coding", metadata_definition_id: qaField.id, run_ids: qaRunIds, value_mapping: sourceMapping(mappingState, "qa", qaField) });
     }
     if (reviewerCodingIds.length && reviewerField) {
       const selectedCodings = options.data?.reviewer_codings?.filter((coding) => reviewerCodingIds.includes(coding.id)) ?? [];
@@ -259,7 +259,7 @@ export function MatterCodingComparisons({ matterId, batchesHref }: { matterId: s
 
   return <div className="space-y-6">
     <div className="flex flex-wrap items-start justify-between gap-3">
-      <div><h2 className="text-lg font-semibold">Compare coding</h2><p className="text-sm text-muted-foreground">Compare Q&A runs across batches with matter coding and whole-matter classifier predictions.</p></div>
+      <div><h2 className="text-lg font-semibold">Compare coding</h2><p className="text-sm text-muted-foreground">Compare automated coding across batches with reviewer coding, matter coding, and classifier predictions.</p></div>
       <Button variant="outline" asChild><Link href={batchesHref}>Back to batches</Link></Button>
     </div>
 
@@ -270,9 +270,9 @@ export function MatterCodingComparisons({ matterId, batchesHref }: { matterId: s
         <fieldset className="space-y-2"><legend className="text-sm font-semibold">Population batches</legend><div className="grid gap-2 md:grid-cols-2">{options.data.batches.map((batch) => <label key={batch.id} className="flex items-center gap-2 rounded-lg border p-3 text-sm"><input type="checkbox" checked={batchIds.includes(batch.id)} onChange={() => toggleBatch(batch.id)} /><span className="flex-1">{batch.name}</span><span className="tabular-nums text-muted-foreground">{batch.document_count.toLocaleString()}</span></label>)}</div></fieldset>
 
         <div className="grid gap-5 lg:grid-cols-2 xl:grid-cols-4">
-          <SourceCard title="Q&A coding" description="Choose one field and the completed Q&A runs that cover the selected batches.">
-            <FieldSelect value={qaFieldId} onChange={setQaFieldId} fields={options.data.fields} placeholder="Q&A field" />
-            <div className="max-h-48 space-y-2 overflow-auto rounded-lg border p-2">{visibleQaRuns.length ? visibleQaRuns.map((run) => <label key={run.id} className="flex items-start gap-2 text-sm"><input type="checkbox" checked={qaRunIds.includes(run.id)} onChange={() => toggleQaRun(run.id)} /><span>{run.label}</span></label>) : <p className="text-sm text-muted-foreground">Select population batches to see their Q&A runs.</p>}</div>
+          <SourceCard title="Automated Coding" description="Choose one field and the completed agent or workflow runs that cover the selected batches.">
+            <FieldSelect value={qaFieldId} onChange={setQaFieldId} fields={options.data.fields} placeholder="Automated coding field" />
+            <div className="max-h-48 space-y-2 overflow-auto rounded-lg border p-2">{visibleQaRuns.length ? visibleQaRuns.map((run) => <label key={run.id} className="flex items-start gap-2 text-sm"><input type="checkbox" checked={qaRunIds.includes(run.id)} onChange={() => toggleQaRun(run.id)} /><span>{run.label}</span></label>) : <p className="text-sm text-muted-foreground">Select population batches to see their completed automated runs.</p>}</div>
             <MappingEditor sourceId="qa" field={qaField} mapping={mappingState.qa} canonicalOptions={canonicalOptions} onChange={updateMapping} />
           </SourceCard>
           <SourceCard title="Reviewer coding" description="Compare immutable human reviewer coding from the selected batches, including imported coding.">

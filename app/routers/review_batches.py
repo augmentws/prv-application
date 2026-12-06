@@ -96,11 +96,14 @@ from app.review_batch_comparisons import (
     export_coding_comparison,
 )
 from app.review_batches import (
-    active_search_index_generation,
+    SEARCH_BATCH_SELECTION_TYPES,
     complete_review_batch_execution,
     create_review_batch_execution,
     fail_review_batch_execution,
+    is_privilege_program_population_batch,
     materialize_review_batch,
+    queue_privilege_population_search,
+    require_search_batch_generation,
     resolve_composite_saved_search_population,
     search_index_generation_snapshot,
 )
@@ -174,6 +177,7 @@ from app.schemas import (
     ReviewBatchStatisticsRead,
     ReviewDecisionResultRead,
 )
+from app.search.client import OpenSearchError
 from app.search.operations import create_search_operation
 from app.search.query import batch_coding_filter, batch_topic_filter
 from app.search.service import sync_review_batch_search
@@ -653,10 +657,7 @@ def preview_composite_review_batch(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Composite review batches require Keyword saved searches",
         )
-    try:
-        generation = active_search_index_generation(db, matter.id)
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    generation = _require_batch_selection_search(db, matter.id, settings)
     random_seed = payload.random_seed or str(uuid.uuid4())
     _, summary = resolve_composite_saved_search_population(
         db,
@@ -688,6 +689,18 @@ def preview_composite_review_batch(
     )
 
 
+def _require_batch_selection_search(db: Session, matter_id: uuid.UUID, settings: Settings) -> SearchIndexGeneration:
+    try:
+        return require_search_batch_generation(db, matter_id, settings)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except OpenSearchError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Matter search is temporarily unavailable. Try again when the index is reachable.",
+        ) from exc
+
+
 @router.post("", response_model=ReviewBatchRead, status_code=status.HTTP_202_ACCEPTED)
 def create_review_batch(
     matter_id: uuid.UUID,
@@ -713,6 +726,11 @@ def create_review_batch(
             )
     fixed_saved_search = None
     sample_saved_search = None
+    search_generation = (
+        _require_batch_selection_search(db, matter.id, settings)
+        if payload.selection_type in SEARCH_BATCH_SELECTION_TYPES
+        else None
+    )
     composite_generation = None
     if payload.selection_type == "COMPOSITE_SAVED_SEARCH":
         assert payload.fixed_saved_search_id is not None
@@ -730,10 +748,8 @@ def create_review_batch(
                 status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="Composite review batches require Keyword saved searches",
             )
-        try:
-            composite_generation = active_search_index_generation(db, matter.id)
-        except ValueError as exc:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        assert search_generation is not None
+        composite_generation = search_generation
         if composite_generation.id != payload.expected_search_index_generation_id:
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
@@ -1200,6 +1216,44 @@ def get_review_batch(
     batch = _batch(db, matter_id, batch_id)
     _require_batch_assignment(db, principal, batch)
     _synchronize_review_batch_executions(db, [batch], settings)
+    return _read_batch(db, batch)
+
+
+@router.post("/{batch_id}/search-sync", response_model=ReviewBatchRead, status_code=status.HTTP_202_ACCEPTED)
+def prepare_privilege_population_search(
+    matter_id: uuid.UUID,
+    batch_id: uuid.UUID,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> ReviewBatchRead:
+    _matter(db, matter_id, principal, "batch.review")
+    batch = db.scalar(
+        select(ReviewBatch)
+        .where(ReviewBatch.id == batch_id, ReviewBatch.matter_id == matter_id)
+        .with_for_update()
+    )
+    if batch is None:
+        raise HTTPException(status_code=404, detail="Review batch not found")
+    _require_batch_assignment(db, principal, batch)
+    if batch.status != "READY" or not is_privilege_program_population_batch(batch):
+        raise HTTPException(status_code=409, detail="This batch is not an eligible Privilege Review population")
+    if batch.search_status != "NOT_CONFIGURED":
+        return _read_batch(db, batch)
+    if not settings.search_enabled:
+        raise HTTPException(status_code=503, detail="Search is disabled for this environment.")
+    _require_batch_selection_search(db, matter_id, settings)
+    if settings.dbos_enabled:
+        queue_privilege_population_search(db, batch)
+        db.commit()
+    else:
+        batch.search_status = "QUEUED"
+        db.commit()
+        try:
+            sync_review_batch_search(batch.id, settings)
+        except Exception:
+            logger.exception("Could not prepare Privilege Review batch search for %s", batch.id)
+        db.refresh(batch)
     return _read_batch(db, batch)
 
 

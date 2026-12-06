@@ -12,6 +12,7 @@ from app.analysis_task_promotions import (
     prepare_analysis_task_promotion,
 )
 from app.artifact_gateway import CollectionItemRelationshipSnapshot
+from app.config import get_settings
 from app.models import (
     AuditRecord,
     DocumentMetadataCurrent,
@@ -1180,6 +1181,66 @@ def test_batch_selection_validation(client: TestClient, root_token: str, root_ad
     assert missing_composite_preview.status_code == 422
 
 
+def test_search_query_batch_requires_active_index_before_creating_job(
+    client: TestClient, root_token: str,
+) -> None:
+    matter_id = create_matter(client, root_token, create_client_tenant(client, root_token))
+    response = client.post(
+        f"/v1/matters/{matter_id}/review-batches",
+        headers=auth(root_token),
+        json={"name": "Search batch", "selection_type": "SEARCH_QUERY", "search": {"query": "insurance"}},
+    )
+    assert response.status_code == 409, response.text
+    assert "search index must be ready" in response.json()["error"]["message"]
+    with TestingSessionLocal() as db:
+        assert db.scalar(select(ReviewBatch.id)) is None
+
+
+def test_unconfigured_privilege_population_queues_search_once(
+    client: TestClient, root_token: str, root_admin, monkeypatch,
+) -> None:
+    matter_id = create_matter(client, root_token, create_client_tenant(client, root_token))
+    document_id = add_documents(matter_id, root_admin.id, count=1)[0]
+    batch_id = uuid.uuid4()
+    with TestingSessionLocal() as db:
+        db.add(ReviewBatch(
+            id=batch_id, matter_id=uuid.UUID(matter_id), name="Privilege population",
+            selection_type="ALL_MATTER",
+            selection_definition={"created_by": "PRIVILEGE_REVIEW_PROGRAM"},
+            status="READY", search_status="NOT_CONFIGURED", document_count=1,
+            workflow_id=f"privilege-review-program:{uuid.uuid4()}:all-matter",
+            created_by_user_id=root_admin.id,
+        ))
+        db.flush()
+        db.add(ReviewBatchDocument(
+            review_batch_id=batch_id, matter_document_id=uuid.UUID(document_id), sequence_number=1,
+        ))
+        db.commit()
+    settings = get_settings().model_copy(update={"dbos_enabled": True})
+    monkeypatch.setitem(client.app.dependency_overrides, get_settings, lambda: settings)
+    enqueues = []
+    monkeypatch.setattr(
+        "app.workflows.dispatcher.enqueue_review_batch",
+        lambda _db, workflow_id, batch_id: enqueues.append((workflow_id, batch_id)),
+    )
+    endpoint = f"/v1/matters/{matter_id}/review-batches/{batch_id}/search-sync"
+    blocked = client.post(endpoint, headers=auth(root_token))
+    assert blocked.status_code == 409, blocked.text
+    assert not enqueues
+    monkeypatch.setattr("app.routers.review_batches._require_batch_selection_search", lambda *_: None)
+    for _ in range(2):
+        response = client.post(endpoint, headers=auth(root_token))
+        assert response.status_code == 202, response.text
+        assert response.json()["status"] == "READY"
+        assert response.json()["search_status"] == "QUEUED"
+        assert response.json()["document_count"] == 1
+    assert len(enqueues) == 1
+    assert enqueues[0][0].endswith(":all-matter:search")
+    assert enqueues[0][1] == str(batch_id)
+    with TestingSessionLocal() as db:
+        assert db.get(ReviewBatchDocument, (batch_id, uuid.UUID(document_id))) is not None
+
+
 def test_random_saved_search_batch_snapshots_and_samples_matching_documents(
     client: TestClient,
     root_token: str,
@@ -1208,6 +1269,10 @@ def test_random_saved_search_batch_snapshots_and_samples_matching_documents(
     class FakeOpenSearchClient:
         def __init__(self, _settings):
             pass
+
+        def alias_indices(self, alias):
+            assert alias == f"matter-{matter_id}"
+            return [f"{alias}-000001"]
 
         def search(self, index_name, body):
             assert index_name == f"matter-{matter_id}-000001"
@@ -1332,6 +1397,10 @@ def test_composite_saved_search_batch_includes_fixed_matches_and_deterministic_s
 
         def __init__(self, _settings):
             pass
+
+        def alias_indices(self, alias):
+            assert alias == f"matter-{matter_id}"
+            return [f"{alias}-000001"]
 
         def search(self, index_name, body):
             assert index_name == f"matter-{matter_id}-000001"

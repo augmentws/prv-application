@@ -37,7 +37,7 @@ describe("Matter coding comparisons", () => {
     render(<QueryClientProvider client={queryClient}><MatterCodingComparisons matterId="matter-1" batchesHref="/batches" /></QueryClientProvider>);
 
     expect(await screen.findByText("Privilege sample")).toBeInTheDocument();
-    expect(screen.getByText("Q&A coding")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Automated Coding" })).toBeInTheDocument();
     expect(screen.getByText("Reviewer coding")).toBeInTheDocument();
     expect(screen.getByText("Matter coding")).toBeInTheDocument();
     expect(screen.getByText("Classifier predictions")).toBeInTheDocument();

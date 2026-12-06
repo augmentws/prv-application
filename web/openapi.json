@@ -12225,6 +12225,64 @@
         }
       }
     },
+    "/v1/matters/{matter_id}/review-batches/{batch_id}/search-sync": {
+      "post": {
+        "tags": [
+          "review batches"
+        ],
+        "summary": "Prepare Privilege Population Search",
+        "operationId": "prepare_privilege_population_search_v1_matters__matter_id__review_batches__batch_id__search_sync_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "matter_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Matter Id"
+            }
+          },
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReviewBatchRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/matters/{matter_id}/review-batches/{batch_id}/assignment": {
       "put": {
         "tags": [
@@ -21244,6 +21302,33 @@
               "default": 0,
               "title": "Offset"
             }
+          },
+          {
+            "name": "organization_category",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "LAW_FIRM",
+                    "CORPORATION",
+                    "GOVERNMENT",
+                    "ACCOUNTING_FIRM",
+                    "CONSULTING_FIRM",
+                    "INSURER",
+                    "EMAIL_PROVIDER",
+                    "OTHER",
+                    "UNKNOWN"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Organization Category"
+            }
           }
         ],
         "responses": {
@@ -22103,6 +22188,251 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/MatterEntityRelationshipRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/matters/{matter_id}/identity-analysis-jobs/{analysis_id}/legal-team-discovery": {
+      "post": {
+        "tags": [
+          "matter identity analysis"
+        ],
+        "summary": "Start Legal Team Discovery",
+        "operationId": "start_legal_team_discovery_v1_matters__matter_id__identity_analysis_jobs__analysis_id__legal_team_discovery_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "matter_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Matter Id"
+            }
+          },
+          {
+            "name": "analysis_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Analysis Id"
+            }
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "legal_team",
+                "outside_counsel"
+              ],
+              "type": "string",
+              "default": "legal_team",
+              "title": "Mode"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegalTeamDiscoveryRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "matter identity analysis"
+        ],
+        "summary": "Get Legal Team Discovery",
+        "operationId": "get_legal_team_discovery_v1_matters__matter_id__identity_analysis_jobs__analysis_id__legal_team_discovery_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "matter_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Matter Id"
+            }
+          },
+          {
+            "name": "analysis_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Analysis Id"
+            }
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "legal_team",
+                "outside_counsel"
+              ],
+              "type": "string",
+              "default": "legal_team",
+              "title": "Mode"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/LegalTeamDiscoveryRead"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Legal Team Discovery V1 Matters  Matter Id  Identity Analysis Jobs  Analysis Id  Legal Team Discovery Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/matters/{matter_id}/identity-analysis-jobs/{analysis_id}/legal-team-discovery/candidates": {
+      "get": {
+        "tags": [
+          "matter identity analysis"
+        ],
+        "summary": "Get Legal Team Candidates",
+        "operationId": "get_legal_team_candidates_v1_matters__matter_id__identity_analysis_jobs__analysis_id__legal_team_discovery_candidates_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "matter_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Matter Id"
+            }
+          },
+          {
+            "name": "analysis_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Analysis Id"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 25,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "mode",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "legal_team",
+                "outside_counsel"
+              ],
+              "type": "string",
+              "default": "legal_team",
+              "title": "Mode"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegalTeamCandidatePage"
                 }
               }
             }
@@ -42214,6 +42544,159 @@
           "source_weight"
         ],
         "title": "LabelSourceSpecification"
+      },
+      "LegalTeamCandidatePage": {
+        "properties": {
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/LegalTeamCandidateRead"
+            },
+            "type": "array",
+            "title": "Candidates"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "candidates",
+          "total"
+        ],
+        "title": "LegalTeamCandidatePage"
+      },
+      "LegalTeamCandidateRead": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "organization": {
+            "type": "string",
+            "title": "Organization"
+          },
+          "emails": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Emails"
+          },
+          "quote": {
+            "type": "string",
+            "title": "Quote"
+          },
+          "document_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Document Id"
+          },
+          "document_label": {
+            "type": "string",
+            "title": "Document Label"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "title",
+          "organization",
+          "emails",
+          "quote",
+          "document_id",
+          "document_label"
+        ],
+        "title": "LegalTeamCandidateRead"
+      },
+      "LegalTeamDiscoveryRead": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "current_stage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Stage"
+          },
+          "progress_completed": {
+            "type": "integer",
+            "title": "Progress Completed"
+          },
+          "progress_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Progress Total"
+          },
+          "failure_summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Summary"
+          },
+          "candidate_count": {
+            "type": "integer",
+            "title": "Candidate Count"
+          },
+          "proposed_count": {
+            "type": "integer",
+            "title": "Proposed Count"
+          },
+          "matched_document_count": {
+            "type": "integer",
+            "title": "Matched Document Count"
+          },
+          "selected_document_count": {
+            "type": "integer",
+            "title": "Selected Document Count"
+          },
+          "failed_packet_count": {
+            "type": "integer",
+            "title": "Failed Packet Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "status",
+          "current_stage",
+          "progress_completed",
+          "progress_total",
+          "failure_summary",
+          "candidate_count",
+          "proposed_count",
+          "matched_document_count",
+          "selected_document_count",
+          "failed_packet_count"
+        ],
+        "title": "LegalTeamDiscoveryRead"
       },
       "LoginRequest": {
         "properties": {
