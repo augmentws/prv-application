@@ -3,12 +3,19 @@
 import { useRouter } from "next/navigation";
 
 import { EntitiesPanel, type EntitiesTab } from "@/components/entities/entities-panel";
+import { IdentityAnalysisPanel } from "@/components/entities/identity-analysis-panel";
 import { useMatter } from "@/components/matter/matter-context";
 import { subtabClass } from "@/components/matter/sections/subtabs";
 import { QueryError, TableLoading } from "@/components/query-state";
 import { matterHref } from "@/lib/matter-routes";
 
-export function EntitiesSection({ tab }: { tab: EntitiesTab }) {
+const ENTITY_TABS = [
+  { key: "directory", label: "Directory", section: "entities" },
+  { key: "proposed", label: "Proposed", section: "entities-proposed" },
+  { key: "identity-analysis", label: "Identity Analysis", section: "entities-identity-analysis" },
+] as const;
+
+export function EntitiesSection({ tab }: { tab: EntitiesTab | "identity-analysis" }) {
   const { clientId, matterId, permissionKeys, permissions } = useMatter();
   const router = useRouter();
 
@@ -17,13 +24,19 @@ export function EntitiesSection({ tab }: { tab: EntitiesTab }) {
   // UI visibility only; the API enforces entity permissions on every request.
   if (!permissionKeys.has("entity.view")) return <QueryError message="You do not have permission to view entities in this matter." />;
 
-  const openTab = (next: EntitiesTab) => router.push(matterHref(clientId, matterId, next === "proposed" ? "entities-proposed" : "entities"));
+  const canManage = permissionKeys.has("entity.manage");
 
   return <>
     <div className="mb-5 flex border-b" role="tablist" aria-label="Entity sections">
-      <button type="button" role="tab" aria-selected={tab === "directory"} onClick={() => openTab("directory")} className={subtabClass(tab === "directory")}>Directory</button>
-      <button type="button" role="tab" aria-selected={tab === "proposed"} onClick={() => openTab("proposed")} className={subtabClass(tab === "proposed")}>Proposed</button>
+      {ENTITY_TABS.map(({ key, label, section }) => (
+        <button key={key} type="button" role="tab" aria-selected={tab === key}
+          onClick={() => router.push(matterHref(clientId, matterId, section))} className={subtabClass(tab === key)}>
+          {label}
+        </button>
+      ))}
     </div>
-    <EntitiesPanel key={tab} clientId={clientId} matterId={matterId} tab={tab} canManage={permissionKeys.has("entity.manage")} />
+    {tab === "identity-analysis"
+      ? <IdentityAnalysisPanel key={matterId} clientId={clientId} matterId={matterId} canManage={canManage} />
+      : <EntitiesPanel key={tab} clientId={clientId} matterId={matterId} tab={tab} canManage={canManage} />}
   </>;
 }

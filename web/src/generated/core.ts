@@ -154,6 +154,8 @@ import type {
   FactIssueMembershipPreviewRead,
   GetAssessmentExecutionV1MattersMatterIdDefinitionAssessmentsAssessmentIdExecutionGetParams,
   GetEffectivePermissionsV1AuthorizationEffectiveGetParams,
+  GetLegalTeamCandidatesV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryCandidatesGetParams,
+  GetLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryGetParams,
   GetMatterProviderUsageV1MattersMatterIdProviderUsageGetParams,
   GetSelectionItemsV1CollectionSelectionsSelectionIdItemsGetParams,
   HTTPValidationError,
@@ -164,6 +166,8 @@ import type {
   JobFailedDocumentRetryRequest,
   JobOutcomeItemPage,
   JobOutcomeManifestRead,
+  LegalTeamCandidatePage,
+  LegalTeamDiscoveryRead,
   ListAgentConversationsV1MattersMatterIdAgentConversationsGetParams,
   ListAgentPackagesV1AgentPackagesGetParams,
   ListAssessmentsV1MattersMatterIdDefinitionAssessmentsGetParams,
@@ -396,6 +400,7 @@ import type {
   SkillVersionCreate,
   SkipReviewBatchDocumentV1MattersMatterIdReviewBatchesBatchIdReviewerCodingDocumentsDocumentIdSkipPostParams,
   SourceContainerUploadResponse,
+  StartLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryPostParams,
   StreamAgentEventsV1MattersMatterIdAgentEventsGetParams,
   SummarizeClassificationModelScoringPredictionsV1MattersMatterIdClassificationModelsClassificationModelIdScoringRunsScoringRunIdPredictionSummaryGetParams,
   TenantCreate,
@@ -11841,6 +11846,58 @@ export const getReviewBatchV1MattersMatterIdReviewBatchesBatchIdGet = async (mat
 
 
 
+export type preparePrivilegePopulationSearchV1MattersMatterIdReviewBatchesBatchIdSearchSyncPostResponse202 = {
+  data: ReviewBatchRead
+  status: 202
+}
+
+export type preparePrivilegePopulationSearchV1MattersMatterIdReviewBatchesBatchIdSearchSyncPostResponse422 = {
+  data: HTTPValidationError
+  status: 422
+}
+
+export type preparePrivilegePopulationSearchV1MattersMatterIdReviewBatchesBatchIdSearchSyncPostResponseSuccess = (preparePrivilegePopulationSearchV1MattersMatterIdReviewBatchesBatchIdSearchSyncPostResponse202) & {
+  headers: Headers;
+};
+export type preparePrivilegePopulationSearchV1MattersMatterIdReviewBatchesBatchIdSearchSyncPostResponseError = (preparePrivilegePopulationSearchV1MattersMatterIdReviewBatchesBatchIdSearchSyncPostResponse422) & {
+  headers: Headers;
+};
+
+export type preparePrivilegePopulationSearchV1MattersMatterIdReviewBatchesBatchIdSearchSyncPostResponse = (preparePrivilegePopulationSearchV1MattersMatterIdReviewBatchesBatchIdSearchSyncPostResponseSuccess | preparePrivilegePopulationSearchV1MattersMatterIdReviewBatchesBatchIdSearchSyncPostResponseError)
+
+export const getPreparePrivilegePopulationSearchV1MattersMatterIdReviewBatchesBatchIdSearchSyncPostUrl = (matterId: string,
+    batchId: string,) => {
+
+
+
+
+  return `/api/core/v1/matters/${matterId}/review-batches/${batchId}/search-sync`
+}
+
+/**
+ * @summary Prepare Privilege Population Search
+ */
+export const preparePrivilegePopulationSearchV1MattersMatterIdReviewBatchesBatchIdSearchSyncPost = async (matterId: string,
+    batchId: string, options?: RequestInit): Promise<preparePrivilegePopulationSearchV1MattersMatterIdReviewBatchesBatchIdSearchSyncPostResponse> => {
+
+  const res = await fetch(getPreparePrivilegePopulationSearchV1MattersMatterIdReviewBatchesBatchIdSearchSyncPostUrl(matterId,batchId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+)
+
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: preparePrivilegePopulationSearchV1MattersMatterIdReviewBatchesBatchIdSearchSyncPostResponse['data'] = body ? JSON.parse(body) : {}
+  return { data, status: res.status, headers: res.headers } as preparePrivilegePopulationSearchV1MattersMatterIdReviewBatchesBatchIdSearchSyncPostResponse
+}
+
+
+
 export type updateReviewBatchAssignmentV1MattersMatterIdReviewBatchesBatchIdAssignmentPutResponse200 = {
   data: ReviewBatchRead
   status: 200
@@ -20752,6 +20809,189 @@ const res = await fetch(getRejectRelationshipV1MattersMatterIdEntityRelationship
 
   const data: rejectRelationshipV1MattersMatterIdEntityRelationshipsRelationshipIdRejectPostResponse['data'] = body ? JSON.parse(body) : {}
   return { data, status: res.status, headers: res.headers } as rejectRelationshipV1MattersMatterIdEntityRelationshipsRelationshipIdRejectPostResponse
+}
+
+
+
+export type startLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryPostResponse202 = {
+  data: LegalTeamDiscoveryRead
+  status: 202
+}
+
+export type startLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryPostResponse422 = {
+  data: HTTPValidationError
+  status: 422
+}
+
+export type startLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryPostResponseSuccess = (startLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryPostResponse202) & {
+  headers: Headers;
+};
+export type startLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryPostResponseError = (startLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryPostResponse422) & {
+  headers: Headers;
+};
+
+export type startLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryPostResponse = (startLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryPostResponseSuccess | startLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryPostResponseError)
+
+export const getStartLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryPostUrl = (matterId: string,
+    analysisId: string,
+    params?: StartLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryPostParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/core/v1/matters/${matterId}/identity-analysis-jobs/${analysisId}/legal-team-discovery?${stringifiedParams}` : `/api/core/v1/matters/${matterId}/identity-analysis-jobs/${analysisId}/legal-team-discovery`
+}
+
+/**
+ * @summary Start Legal Team Discovery
+ */
+export const startLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryPost = async (matterId: string,
+    analysisId: string,
+    params?: StartLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryPostParams, options?: RequestInit): Promise<startLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryPostResponse> => {
+
+  const res = await fetch(getStartLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryPostUrl(matterId,analysisId,params),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+)
+
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: startLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryPostResponse['data'] = body ? JSON.parse(body) : {}
+  return { data, status: res.status, headers: res.headers } as startLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryPostResponse
+}
+
+
+
+export type getLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryGetResponse200 = {
+  data: LegalTeamDiscoveryRead | null
+  status: 200
+}
+
+export type getLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryGetResponse422 = {
+  data: HTTPValidationError
+  status: 422
+}
+
+export type getLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryGetResponseSuccess = (getLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryGetResponse200) & {
+  headers: Headers;
+};
+export type getLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryGetResponseError = (getLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryGetResponse422) & {
+  headers: Headers;
+};
+
+export type getLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryGetResponse = (getLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryGetResponseSuccess | getLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryGetResponseError)
+
+export const getGetLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryGetUrl = (matterId: string,
+    analysisId: string,
+    params?: GetLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryGetParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/core/v1/matters/${matterId}/identity-analysis-jobs/${analysisId}/legal-team-discovery?${stringifiedParams}` : `/api/core/v1/matters/${matterId}/identity-analysis-jobs/${analysisId}/legal-team-discovery`
+}
+
+/**
+ * @summary Get Legal Team Discovery
+ */
+export const getLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryGet = async (matterId: string,
+    analysisId: string,
+    params?: GetLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryGetParams, options?: RequestInit): Promise<getLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryGetResponse> => {
+
+  const res = await fetch(getGetLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryGetUrl(matterId,analysisId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+)
+
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: getLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryGetResponse['data'] = body ? JSON.parse(body) : {}
+  return { data, status: res.status, headers: res.headers } as getLegalTeamDiscoveryV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryGetResponse
+}
+
+
+
+export type getLegalTeamCandidatesV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryCandidatesGetResponse200 = {
+  data: LegalTeamCandidatePage
+  status: 200
+}
+
+export type getLegalTeamCandidatesV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryCandidatesGetResponse422 = {
+  data: HTTPValidationError
+  status: 422
+}
+
+export type getLegalTeamCandidatesV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryCandidatesGetResponseSuccess = (getLegalTeamCandidatesV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryCandidatesGetResponse200) & {
+  headers: Headers;
+};
+export type getLegalTeamCandidatesV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryCandidatesGetResponseError = (getLegalTeamCandidatesV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryCandidatesGetResponse422) & {
+  headers: Headers;
+};
+
+export type getLegalTeamCandidatesV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryCandidatesGetResponse = (getLegalTeamCandidatesV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryCandidatesGetResponseSuccess | getLegalTeamCandidatesV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryCandidatesGetResponseError)
+
+export const getGetLegalTeamCandidatesV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryCandidatesGetUrl = (matterId: string,
+    analysisId: string,
+    params?: GetLegalTeamCandidatesV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryCandidatesGetParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/core/v1/matters/${matterId}/identity-analysis-jobs/${analysisId}/legal-team-discovery/candidates?${stringifiedParams}` : `/api/core/v1/matters/${matterId}/identity-analysis-jobs/${analysisId}/legal-team-discovery/candidates`
+}
+
+/**
+ * @summary Get Legal Team Candidates
+ */
+export const getLegalTeamCandidatesV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryCandidatesGet = async (matterId: string,
+    analysisId: string,
+    params?: GetLegalTeamCandidatesV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryCandidatesGetParams, options?: RequestInit): Promise<getLegalTeamCandidatesV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryCandidatesGetResponse> => {
+
+  const res = await fetch(getGetLegalTeamCandidatesV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryCandidatesGetUrl(matterId,analysisId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+)
+
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: getLegalTeamCandidatesV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryCandidatesGetResponse['data'] = body ? JSON.parse(body) : {}
+  return { data, status: res.status, headers: res.headers } as getLegalTeamCandidatesV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryCandidatesGetResponse
 }
 
 

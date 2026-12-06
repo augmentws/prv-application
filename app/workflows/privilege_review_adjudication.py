@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from dbos import DBOS, Queue, SetWorkflowID
+from dbos import DBOS, Queue, SetEnqueueOptions, SetWorkflowID
 from sqlalchemy import delete, func, select, update
 
 from app.assessment_provider_batches import SUCCESS_PROVIDER_STATES, TERMINAL_PROVIDER_STATES
@@ -38,6 +38,7 @@ from app.workflows.evidence_assessments import (
     EVIDENCE_ADJUDICATION_QUEUE,
     evidence_adjudication_workflow,
 )
+from app.workflows.privilege_batch_planning import await_provider_batch_result, checkpoint_batch_planning
 
 logger = logging.getLogger(__name__)
 
@@ -46,11 +47,17 @@ PRIVILEGE_ADJUDICATION_CHUNK_QUEUE = Queue(
     "privilege-review-adjudication-chunks",
     global_concurrency=4,
 )
+PRIVILEGE_ADJUDICATION_SUBMISSION_QUEUE = Queue(
+    "privilege-review-adjudication-submissions",
+    global_concurrency=get_settings().definition_assessment_provider_batch_concurrency,
+)
 PRIVILEGE_ADJUDICATION_PROVIDER_QUEUE = Queue(
     "privilege-review-adjudication-provider-batches",
     global_concurrency=4,
 )
 PRIVILEGE_FAMILY_ADJUDICATION_EXECUTION_VERSION = "v3"
+PRIVILEGE_ADJUDICATION_POLL_QUEUE = Queue("privilege-adjudication-status-checks", global_concurrency=4)
+PRIVILEGE_ADJUDICATION_FINALIZATION_QUEUE = Queue("privilege-adjudication-finalization", global_concurrency=4)
 DOCUMENT_CHUNK_SIZE = 50
 
 
@@ -203,6 +210,8 @@ def load_documents(review_batch_run_id: str) -> list[dict[str, Any]]:
         configuration = review_run.configuration_snapshot or {}
         source_run_id = uuid.UUID(str(configuration["source_evidence_review_batch_run_id"]))
         source_assessment_id = str(configuration["source_evidence_assessment_id"])
+        has_pinned_configuration = configuration.get("privilege_adjudication_configuration") is not None
+        identity_reference = configuration.get("adjudication_identity_context")
         queued = list(
             db.scalars(
                 select(ReviewBatchRunDocument)
@@ -247,13 +256,16 @@ def load_documents(review_batch_run_id: str) -> list[dict[str, Any]]:
                 target.failure_retriable = True
                 target.completed_at = utcnow()
                 continue
-            prepared_documents.append(
-                {
-                    "matter_document_id": str(target.matter_document_id),
-                    "assessment_id": source_assessment_id,
-                    "observations_artifact_id": artifact_id,
-                }
-            )
+            document = {
+                "matter_document_id": str(target.matter_document_id),
+                "assessment_id": source_assessment_id,
+                "observations_artifact_id": artifact_id,
+            }
+            if has_pinned_configuration:
+                document["privilege_review_run_id"] = review_batch_run_id
+            elif identity_reference:
+                document["identity_snapshot_id"] = identity_reference["artifact_id"]
+            prepared_documents.append(document)
         db.commit()
         return prepared_documents
 
@@ -464,10 +476,14 @@ def adjudication_chunk(
 ) -> dict[str, Any]:
     handles: list[tuple[dict[str, Any], Any]] = []
     for document in documents:
+        identity_snapshot_id = document.get("identity_snapshot_id")
+        pinned_run_id = document.get("privilege_review_run_id")
+        attempt_key = pinned_run_id or identity_snapshot_id
+        workflow_suffix = f":{attempt_key}" if attempt_key else ""
         with SetWorkflowID(
             f"privilege-document-evidence-adjudication-{PRIVILEGE_FAMILY_ADJUDICATION_EXECUTION_VERSION}:"
             f"{document['assessment_id']}:{document['observations_artifact_id']}:"
-            f"{document['matter_document_id']}"
+            f"{document['matter_document_id']}{workflow_suffix}"
         ):
             handles.append(
                 (
@@ -478,6 +494,7 @@ def adjudication_chunk(
                         document["observations_artifact_id"],
                         actor_user_id,
                         document["matter_document_id"],
+                        *([review_batch_run_id] if attempt_key else []),
                     ),
                 )
             )
@@ -709,6 +726,309 @@ def privilege_review_adjudication_workflow(
         for offset in range(0, len(fallback_documents), DOCUMENT_CHUNK_SIZE):
             chunk_ordinal = (offset // DOCUMENT_CHUNK_SIZE) + 1
             with SetWorkflowID(f"privilege-adjudication-v5-fallback:{review_batch_run_id}:{chunk_ordinal}"):
+                handles.append(
+                    PRIVILEGE_ADJUDICATION_CHUNK_QUEUE.enqueue(
+                        adjudication_chunk,
+                        review_batch_run_id,
+                        actor_user_id,
+                        fallback_documents[offset : offset + DOCUMENT_CHUNK_SIZE],
+                        chunk_ordinal,
+                    )
+                )
+        for handle in handles:
+            handle.get_result()
+        complete(review_batch_run_id)
+    except Exception as exc:
+        logger.exception("Privilege Review adjudication failed review_batch_run_id=%s", review_batch_run_id)
+        fail(review_batch_run_id, " ".join(str(exc).split()) or type(exc).__name__)
+        raise
+
+
+@DBOS.workflow(name="privilege_review_adjudication_submit_batch_v1")
+def submit_batch_workflow(
+    batch_id: str,
+    actor_user_id: str,
+    poll_seconds: float,
+    review_batch_run_id: str,
+) -> dict[str, Any]:
+    """Release the submission slot before waiting for remote completion."""
+    try:
+        status = submit_provider_batch(batch_id, actor_user_id)
+    except Exception as exc:
+        logger.exception("Privilege adjudication batch admission failed batch_id=%s", batch_id)
+        return {"fallback_anchor_document_ids": fallback_provider_batch(
+            batch_id, " ".join(str(exc).split()) or type(exc).__name__,
+        )}
+    if status not in TERMINAL_PROVIDER_STATES:
+        try:
+            poll_provider_batch(batch_id)
+        except Exception:
+            # A status-check outage must not discard an accepted remote job.
+            logger.exception("Initial adjudication batch poll failed batch_id=%s", batch_id)
+    poll_workflow_id = f"privilege-adjudication-v6-provider-batch:{batch_id}"
+    with SetWorkflowID(poll_workflow_id):
+        PRIVILEGE_ADJUDICATION_PROVIDER_QUEUE.enqueue(
+            provider_batch_workflow, batch_id, actor_user_id, poll_seconds, review_batch_run_id,
+        )
+    return {"poll_workflow_id": poll_workflow_id}
+
+
+@DBOS.workflow(name="privilege_review_adjudication_v6")
+def privilege_review_adjudication_workflow_v6(
+    review_batch_run_id: str,
+    actor_user_id: str,
+) -> None:
+    try:
+        activate(review_batch_run_id)
+        try:
+            sync_batch_search(review_batch_run_id)
+        except Exception:
+            logger.exception(
+                "Privilege recommendation batch search projection failed review_batch_run_id=%s",
+                review_batch_run_id,
+            )
+        documents = load_documents(review_batch_run_id)
+        by_anchor = {str(value["matter_document_id"]): value for value in documents}
+        plan = plan_provider_batches(review_batch_run_id, documents, actor_user_id)
+        fallback_anchor_ids = list(plan["realtime_anchor_document_ids"])
+        submission_handles = []
+        poll_seconds = get_settings().definition_assessment_provider_batch_poll_seconds
+        for batch_id in plan["provider_batch_ids"]:
+            with SetWorkflowID(f"privilege-adjudication-v6-submit:{batch_id}"):
+                submission_handles.append(PRIVILEGE_ADJUDICATION_SUBMISSION_QUEUE.enqueue(
+                    submit_batch_workflow, batch_id, actor_user_id, poll_seconds, review_batch_run_id,
+                ))
+        poll_workflow_ids = []
+        for handle in submission_handles:
+            result = handle.get_result()
+            fallback_anchor_ids.extend(result.get("fallback_anchor_document_ids") or [])
+            if result.get("poll_workflow_id"):
+                poll_workflow_ids.append(result["poll_workflow_id"])
+        for workflow_id in poll_workflow_ids:
+            result = DBOS.retrieve_workflow(workflow_id).get_result()
+            if not result.get("results_recorded"):
+                _publish_provider_batch_result(review_batch_run_id, result)
+            fallback_anchor_ids.extend(result.get("fallback_anchor_document_ids") or [])
+        fallback_documents = [by_anchor[value] for value in dict.fromkeys(fallback_anchor_ids) if value in by_anchor]
+        handles = []
+        for offset in range(0, len(fallback_documents), DOCUMENT_CHUNK_SIZE):
+            chunk_ordinal = (offset // DOCUMENT_CHUNK_SIZE) + 1
+            with SetWorkflowID(f"privilege-adjudication-v6-fallback:{review_batch_run_id}:{chunk_ordinal}"):
+                handles.append(
+                    PRIVILEGE_ADJUDICATION_CHUNK_QUEUE.enqueue(
+                        adjudication_chunk,
+                        review_batch_run_id,
+                        actor_user_id,
+                        fallback_documents[offset : offset + DOCUMENT_CHUNK_SIZE],
+                        chunk_ordinal,
+                    )
+                )
+        for handle in handles:
+            handle.get_result()
+        complete(review_batch_run_id)
+    except Exception as exc:
+        logger.exception("Privilege Review adjudication failed review_batch_run_id=%s", review_batch_run_id)
+        fail(review_batch_run_id, " ".join(str(exc).split()) or type(exc).__name__)
+        raise
+
+
+@DBOS.step(name="plan_privilege_adjudication_window_v1", retries_allowed=True, max_attempts=3)
+def plan_provider_batch_window(
+    review_batch_run_id: str, documents: list[dict[str, Any]], actor_user_id: str,
+    offset: int, total: int,
+) -> dict[str, Any]:
+    with SessionLocal() as db:
+        review_run, workflow = _records(db, uuid.UUID(review_batch_run_id))
+        if review_run.status == "CANCELED":
+            raise ValueError("Privilege adjudication is canceled")
+        if offset == 0:
+            checkpoint_batch_planning(
+                db, workflow_id=workflow.id, completed=0, total=total, unit="families",
+            )
+        plan = plan_privilege_adjudication_batches(
+            db, review_batch_run_id=review_run.id, documents=documents,
+            actor_user_id=uuid.UUID(actor_user_id), settings=get_settings(),
+            planning_partition=f"window-v1:{offset}",
+        )
+        checkpoint_batch_planning(
+            db, workflow_id=workflow.id,
+            completed=offset + len(documents), total=total, unit="families",
+        )
+        return plan
+
+
+@DBOS.workflow(name="privilege_review_adjudication_v7")
+def privilege_review_adjudication_workflow_v7(
+    review_batch_run_id: str,
+    actor_user_id: str,
+) -> None:
+    try:
+        activate(review_batch_run_id)
+        try:
+            sync_batch_search(review_batch_run_id)
+        except Exception:
+            logger.exception(
+                "Privilege recommendation batch search projection failed review_batch_run_id=%s",
+                review_batch_run_id,
+            )
+        documents = load_documents(review_batch_run_id)
+        by_anchor = {str(value["matter_document_id"]): value for value in documents}
+        fallback_anchor_ids = []
+        submission_handles = []
+        poll_seconds = get_settings().definition_assessment_provider_batch_poll_seconds
+        window_size = get_settings().definition_assessment_provider_batch_size
+        for offset in range(0, len(documents), window_size):
+            plan = plan_provider_batch_window(
+                review_batch_run_id, documents[offset:offset + window_size],
+                actor_user_id, offset, len(documents),
+            )
+            fallback_anchor_ids.extend(plan["realtime_anchor_document_ids"])
+            for batch_id in plan["provider_batch_ids"]:
+                with SetWorkflowID(f"privilege-adjudication-v7-submit:{batch_id}"):
+                    submission_handles.append(PRIVILEGE_ADJUDICATION_SUBMISSION_QUEUE.enqueue(
+                        submit_batch_workflow, batch_id, actor_user_id, poll_seconds, review_batch_run_id,
+                    ))
+        poll_workflow_ids = []
+        for handle in submission_handles:
+            result = handle.get_result()
+            fallback_anchor_ids.extend(result.get("fallback_anchor_document_ids") or [])
+            if result.get("poll_workflow_id"):
+                poll_workflow_ids.append(result["poll_workflow_id"])
+        for workflow_id in poll_workflow_ids:
+            result = DBOS.retrieve_workflow(workflow_id).get_result()
+            if not result.get("results_recorded"):
+                _publish_provider_batch_result(review_batch_run_id, result)
+            fallback_anchor_ids.extend(result.get("fallback_anchor_document_ids") or [])
+        fallback_documents = [by_anchor[value] for value in dict.fromkeys(fallback_anchor_ids) if value in by_anchor]
+        handles = []
+        for offset in range(0, len(fallback_documents), DOCUMENT_CHUNK_SIZE):
+            chunk_ordinal = (offset // DOCUMENT_CHUNK_SIZE) + 1
+            with SetWorkflowID(f"privilege-adjudication-v7-fallback:{review_batch_run_id}:{chunk_ordinal}"):
+                handles.append(
+                    PRIVILEGE_ADJUDICATION_CHUNK_QUEUE.enqueue(
+                        adjudication_chunk,
+                        review_batch_run_id,
+                        actor_user_id,
+                        fallback_documents[offset : offset + DOCUMENT_CHUNK_SIZE],
+                        chunk_ordinal,
+                    )
+                )
+        for handle in handles:
+            handle.get_result()
+        complete(review_batch_run_id)
+    except Exception as exc:
+        logger.exception("Privilege Review adjudication failed review_batch_run_id=%s", review_batch_run_id)
+        fail(review_batch_run_id, " ".join(str(exc).split()) or type(exc).__name__)
+        raise
+
+
+@DBOS.step(name="poll_privilege_adjudication_once_v1", retries_allowed=False)
+def poll_provider_batch_once(batch_id: str) -> str:
+    with SessionLocal() as db:
+        return poll_privilege_adjudication_batch(db, uuid.UUID(batch_id))
+
+
+@DBOS.workflow(name="privilege_adjudication_status_check_v1")
+def provider_batch_status_check(batch_id: str, actor_user_id: str, poll_seconds: float, review_batch_run_id: str, round_number: int = 0) -> dict[str, Any]:
+    try:
+        status = poll_provider_batch_once(batch_id)
+    except Exception:
+        # Leave accepted work intact; the next scheduled check retries the read.
+        logger.exception("Privilege adjudication status check failed batch_id=%s", batch_id)
+        status = None
+    if status in TERMINAL_PROVIDER_STATES:
+        workflow_id = f"privilege-adjudication-finalize:{batch_id}"
+        with SetWorkflowID(workflow_id):
+            PRIVILEGE_ADJUDICATION_FINALIZATION_QUEUE.enqueue(
+                finalize_batch_workflow, batch_id, actor_user_id, status, review_batch_run_id,
+            )
+        return {"finalization_workflow_id": workflow_id}
+    workflow_id = f"privilege-adjudication-poll:{batch_id}:{round_number + 1}"
+    with SetWorkflowID(workflow_id), SetEnqueueOptions(delay_seconds=poll_seconds):
+        PRIVILEGE_ADJUDICATION_POLL_QUEUE.enqueue(
+            provider_batch_status_check, batch_id, actor_user_id, poll_seconds, review_batch_run_id, round_number + 1,
+        )
+    return {"next_poll_workflow_id": workflow_id}
+
+
+@DBOS.workflow(name="privilege_adjudication_finalize_batch_v1")
+def finalize_batch_workflow(batch_id: str, actor_user_id: str, status: str, review_batch_run_id: str) -> dict[str, Any]:
+    try:
+        if status not in SUCCESS_PROVIDER_STATES:
+            return {"fallback_anchor_document_ids": fallback_provider_batch(
+                batch_id, f"Privilege adjudication provider batch ended in {status}",
+            )}
+        result = finalize_provider_batch(batch_id, actor_user_id)
+        return _publish_provider_batch_result(review_batch_run_id, result)
+    except Exception as exc:
+        logger.exception("Privilege adjudication batch finalization failed batch_id=%s", batch_id)
+        return {"fallback_anchor_document_ids": fallback_provider_batch(
+            batch_id, " ".join(str(exc).split()) or type(exc).__name__,
+        )}
+
+
+@DBOS.workflow(name="privilege_adjudication_submit_batch_v2")
+def submit_batch_workflow_v2(batch_id: str, actor_user_id: str, poll_seconds: float, review_batch_run_id: str) -> dict[str, Any]:
+    try:
+        submit_provider_batch(batch_id, actor_user_id)
+    except Exception as exc:
+        logger.exception("Privilege adjudication submission failed batch_id=%s", batch_id)
+        return {"fallback_anchor_document_ids": fallback_provider_batch(
+            batch_id, " ".join(str(exc).split()) or type(exc).__name__,
+        )}
+    workflow_id = f"privilege-adjudication-poll:{batch_id}:0"
+    with SetWorkflowID(workflow_id):
+        PRIVILEGE_ADJUDICATION_POLL_QUEUE.enqueue(provider_batch_status_check, batch_id, actor_user_id, poll_seconds, review_batch_run_id, 0)
+    return {"poll_workflow_id": workflow_id}
+
+
+@DBOS.workflow(name="privilege_review_adjudication_v8")
+def privilege_review_adjudication_workflow_v8(
+    review_batch_run_id: str,
+    actor_user_id: str,
+) -> None:
+    try:
+        activate(review_batch_run_id)
+        try:
+            sync_batch_search(review_batch_run_id)
+        except Exception:
+            logger.exception(
+                "Privilege recommendation batch search projection failed review_batch_run_id=%s",
+                review_batch_run_id,
+            )
+        documents = load_documents(review_batch_run_id)
+        by_anchor = {str(value["matter_document_id"]): value for value in documents}
+        fallback_anchor_ids = []
+        submission_handles = []
+        poll_seconds = get_settings().definition_assessment_provider_batch_poll_seconds
+        window_size = get_settings().definition_assessment_provider_batch_size
+        for offset in range(0, len(documents), window_size):
+            plan = plan_provider_batch_window(
+                review_batch_run_id, documents[offset:offset + window_size],
+                actor_user_id, offset, len(documents),
+            )
+            fallback_anchor_ids.extend(plan["realtime_anchor_document_ids"])
+            for batch_id in plan["provider_batch_ids"]:
+                with SetWorkflowID(f"privilege-adjudication-v8-submit:{batch_id}"):
+                    submission_handles.append(PRIVILEGE_ADJUDICATION_SUBMISSION_QUEUE.enqueue(
+                        submit_batch_workflow_v2, batch_id, actor_user_id, poll_seconds, review_batch_run_id,
+                    ))
+        poll_workflow_ids = []
+        for handle in submission_handles:
+            result = handle.get_result()
+            fallback_anchor_ids.extend(result.get("fallback_anchor_document_ids") or [])
+            if result.get("poll_workflow_id"):
+                poll_workflow_ids.append(result["poll_workflow_id"])
+        for workflow_id in poll_workflow_ids:
+            result = await_provider_batch_result(workflow_id)
+            if not result.get("results_recorded"):
+                _publish_provider_batch_result(review_batch_run_id, result)
+            fallback_anchor_ids.extend(result.get("fallback_anchor_document_ids") or [])
+        fallback_documents = [by_anchor[value] for value in dict.fromkeys(fallback_anchor_ids) if value in by_anchor]
+        handles = []
+        for offset in range(0, len(fallback_documents), DOCUMENT_CHUNK_SIZE):
+            chunk_ordinal = (offset // DOCUMENT_CHUNK_SIZE) + 1
+            with SetWorkflowID(f"privilege-adjudication-v8-fallback:{review_batch_run_id}:{chunk_ordinal}"):
                 handles.append(
                     PRIVILEGE_ADJUDICATION_CHUNK_QUEUE.enqueue(
                         adjudication_chunk,

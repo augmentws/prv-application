@@ -266,44 +266,41 @@ def _population(db: Session, matter_id: uuid.UUID, batch_ids: list[uuid.UUID]) -
 
 
 def _qa_states(
-    db: Session,
+    session_factory: sessionmaker[Session],
     document_ids: set[uuid.UUID],
     source: dict[str, Any],
 ) -> dict[uuid.UUID, dict[str, Any]]:
     run_ids = [uuid.UUID(value) for value in source["run_ids"]]
     definition_id = uuid.UUID(source["metadata_definition_id"])
-    status_rows = db.execute(
-        select(
-            ReviewBatchRunDocument.matter_document_id,
-            ReviewBatchRunDocument.review_batch_run_id,
-            ReviewBatchRunDocument.status,
-        ).where(
-            ReviewBatchRunDocument.review_batch_run_id.in_(run_ids),
-            ReviewBatchRunDocument.matter_document_id.in_(document_ids),
-        )
-    )
-    statuses: dict[uuid.UUID, list[str]] = defaultdict(list)
-    for document_id, _, status in status_rows:
-        statuses[document_id].append(status)
-    value_rows = db.scalars(
-        select(ReviewBatchRunValue).where(
-            ReviewBatchRunValue.review_batch_run_id.in_(run_ids),
-            ReviewBatchRunValue.metadata_definition_id == definition_id,
-            ReviewBatchRunValue.matter_document_id.in_(document_ids),
-        )
-    )
-    values_by_document_run: dict[tuple[uuid.UUID, uuid.UUID], list[str]] = defaultdict(list)
+    with session_factory() as db:
+        status_rows = db.execute(
+            select(ReviewBatchRunDocument.matter_document_id, ReviewBatchRunDocument.status).where(
+                ReviewBatchRunDocument.review_batch_run_id.in_(run_ids),
+                ReviewBatchRunDocument.matter_document_id.in_(document_ids),
+            )
+        ).all()
+        value_rows = db.scalars(
+            select(ReviewBatchRunValue).where(
+                ReviewBatchRunValue.review_batch_run_id.in_(run_ids),
+                ReviewBatchRunValue.metadata_definition_id == definition_id,
+                ReviewBatchRunValue.matter_document_id.in_(document_ids),
+            )
+        ).all()
+
+    statuses: dict[uuid.UUID, set[str]] = defaultdict(set)
+    for document_id, status in status_rows:
+        statuses[document_id].add(status)
+    values_by_document_run: dict[uuid.UUID, dict[uuid.UUID, set[str]]] = defaultdict(lambda: defaultdict(set))
     for row in value_rows:
-        values_by_document_run[(row.matter_document_id, row.review_batch_run_id)].append(_value_key(_typed_value(row)))
+        values_by_document_run[row.matter_document_id][row.review_batch_run_id].add(_value_key(_typed_value(row)))
 
     result: dict[uuid.UUID, dict[str, Any]] = {}
     mapping = source.get("value_mapping") or {}
     for document_id in document_ids:
-        doc_statuses = statuses.get(document_id, [])
+        doc_statuses = statuses.get(document_id, set())
         run_value_sets = {
-            tuple(sorted(set(values)))
-            for (value_document_id, _), values in values_by_document_run.items()
-            if value_document_id == document_id
+            tuple(sorted(values))
+            for values in values_by_document_run.get(document_id, {}).values()
         }
         if len(run_value_sets) > 1:
             result[document_id] = {"state": "CONFLICTED", "raw_value_keys": [], "value_keys": []}
@@ -328,17 +325,18 @@ def _qa_states(
 
 
 def _matter_field_states(
-    db: Session,
+    session_factory: sessionmaker[Session],
     document_ids: set[uuid.UUID],
     source: dict[str, Any],
 ) -> dict[uuid.UUID, dict[str, Any]]:
     definition_id = uuid.UUID(source["metadata_definition_id"])
-    rows = db.scalars(
-        select(DocumentMetadataCurrent).where(
-            DocumentMetadataCurrent.metadata_definition_id == definition_id,
-            DocumentMetadataCurrent.matter_document_id.in_(document_ids),
-        )
-    )
+    with session_factory() as db:
+        rows = db.scalars(
+            select(DocumentMetadataCurrent).where(
+                DocumentMetadataCurrent.metadata_definition_id == definition_id,
+                DocumentMetadataCurrent.matter_document_id.in_(document_ids),
+            )
+        ).all()
     grouped: dict[uuid.UUID, list[DocumentMetadataCurrent]] = defaultdict(list)
     for row in rows:
         grouped[row.matter_document_id].append(row)
@@ -441,7 +439,7 @@ def _agreement(sources: list[dict[str, Any]]) -> str:
 
 
 def _reviewer_states(
-    db: Session,
+    session_factory: sessionmaker[Session],
     document_ids: set[uuid.UUID],
     source: dict[str, Any],
 ) -> dict[uuid.UUID, dict[str, Any]]:
@@ -449,13 +447,14 @@ def _reviewer_states(
     mapping = source.get("value_mapping") or {}
     candidates: dict[uuid.UUID, list[dict[str, Any]]] = defaultdict(list)
     for snapshot in source["reviewer_codings"]:
-        resolved = resolve_reviewer_coding_as_of(
-            db,
-            reviewer_coding_id=uuid.UUID(snapshot["id"]),
-            revision=int(snapshot["revision"]),
-            document_ids=list(document_ids),
-            metadata_definition_ids=[definition_id],
-        )
+        with session_factory() as db:
+            resolved = resolve_reviewer_coding_as_of(
+                db,
+                reviewer_coding_id=uuid.UUID(snapshot["id"]),
+                revision=int(snapshot["revision"]),
+                document_ids=list(document_ids),
+                metadata_definition_ids=[definition_id],
+            )
         values: dict[uuid.UUID, list[str]] = defaultdict(list)
         for value in resolved.values:
             values[value.matter_document_id].append(_value_key(_typed_value(value)))
@@ -724,41 +723,30 @@ def run_comparison(job_id: uuid.UUID, *, session_factory: sessionmaker[Session])
     document_ids = {row["matter_document_id"] for row in population}
     source_states: dict[str, dict[uuid.UUID, dict[str, Any]]] = {}
     classifier_artifact_ids: set[uuid.UUID] = set()
-    classifier_sources: list[tuple[dict[str, Any], ClassifierRunSnapshot]] = []
-    with session_factory() as db:
-        for source in configuration["sources"]:
-            if source["source_type"] == "QA_RUN_GROUP":
-                source_states[source["source_id"]] = _qa_states(db, document_ids, source)
-            elif source["source_type"] == "REVIEWER_CODING_GROUP":
-                source_states[source["source_id"]] = _reviewer_states(db, document_ids, source)
-            elif source["source_type"] == "MATTER_FIELD":
-                source_states[source["source_id"]] = _matter_field_states(db, document_ids, source)
-            else:
+    for source in configuration["sources"]:
+        source_id = source["source_id"]
+        if source["source_type"] == "QA_RUN_GROUP":
+            source_states[source_id] = _qa_states(session_factory, document_ids, source)
+        elif source["source_type"] == "REVIEWER_CODING_GROUP":
+            source_states[source_id] = _reviewer_states(session_factory, document_ids, source)
+        elif source["source_type"] == "MATTER_FIELD":
+            source_states[source_id] = _matter_field_states(session_factory, document_ids, source)
+        else:
+            with session_factory() as db:
                 scoring_run = db.get(ClassificationScoringRun, uuid.UUID(source["scoring_run_id"]))
                 if scoring_run is None:
                     raise JobExecutionConflict("Classifier scoring run is unavailable")
-                classifier_sources.append(
-                    (
-                        source,
-                        ClassifierRunSnapshot(
-                            id=scoring_run.id,
-                            tenant_id=scoring_run.tenant_id,
-                            model_version_id=scoring_run.model_version_id,
-                            prediction_artifact_id=scoring_run.prediction_artifact_id,
-                            prediction_content_hash=scoring_run.prediction_content_hash,
-                        ),
-                    )
+                snapshot = ClassifierRunSnapshot(
+                    id=scoring_run.id,
+                    tenant_id=scoring_run.tenant_id,
+                    model_version_id=scoring_run.model_version_id,
+                    prediction_artifact_id=scoring_run.prediction_artifact_id,
+                    prediction_content_hash=scoring_run.prediction_content_hash,
                 )
-    for source, scoring_run in classifier_sources:
-        states, artifact_id = _classifier_states(
-            scoring_run,
-            client_id,
-            document_ids,
-            source,
-            actor_user_id=actor_user_id,
-        )
-        source_states[source["source_id"]] = states
-        classifier_artifact_ids.add(artifact_id)
+            source_states[source_id], artifact_id = _classifier_states(
+                snapshot, client_id, document_ids, source, actor_user_id=actor_user_id,
+            )
+            classifier_artifact_ids.add(artifact_id)
 
     rows: list[dict[str, Any]] = []
     for document in population:

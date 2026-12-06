@@ -213,11 +213,16 @@ def test_live_privilege_evidence_progress_uses_document_outcomes() -> None:
     class Result:
         @staticmethod
         def all() -> list[tuple[str, int]]:
-            return [("COMPLETED", 75), ("FAILED", 3), ("QUEUED", 1_714)]
+            return [("COMPLETED", 75), ("FAILED", 3), ("QUEUED", 1_714), ("IN_PROGRESS", 12)]
 
     class Database:
-        @staticmethod
-        def execute(_statement):
+        def __init__(self):
+            self.calls = 0
+
+        def execute(self, _statement):
+            self.calls += 1
+            if self.calls == 2:
+                return SimpleNamespace(all=lambda: [("QUEUED", 20, 20), ("SUBMITTED", 5, 3), ("RUNNING", 2, 0), ("COMPLETED", 3, 0), ("FAILED", 1, 0)])
             return Result()
 
     progress = _live_privilege_evidence_progress(
@@ -240,6 +245,15 @@ def test_live_privilege_evidence_progress_uses_document_outcomes() -> None:
     assert progress["privilege_evidence"]["completed_document_count"] == 75
     assert progress["privilege_evidence"]["failed_document_count"] == 3
     assert progress["privilege_evidence"]["queued_document_count"] == 1_714
+    evidence = progress["privilege_evidence"]
+    assert evidence["in_progress_document_count"] == 12
+    assert evidence["provider_batch_unpolled_count"] == 3
+    assert evidence["provider_batch_count"] == 31
+    assert evidence["provider_batch_queued_count"] == 20
+    assert evidence["provider_batch_submitted_count"] == 5
+    assert evidence["provider_batch_running_count"] == 2
+    assert evidence["provider_batch_completed_count"] == 4
+    assert evidence["provider_batch_active_count"] == 27
 
 
 def test_failed_privilege_parent_reports_draining_children() -> None:
@@ -249,8 +263,13 @@ def test_failed_privilege_parent_reports_draining_children() -> None:
             return [("COMPLETED", 1_028), ("FAILED", 52), ("QUEUED", 712)]
 
     class Database:
-        @staticmethod
-        def execute(_statement):
+        def __init__(self):
+            self.calls = 0
+
+        def execute(self, _statement):
+            self.calls += 1
+            if self.calls == 2:
+                return SimpleNamespace(all=lambda: [("QUEUED", 20, 20), ("SUBMITTED", 5, 3), ("RUNNING", 2, 0), ("COMPLETED", 3, 0), ("FAILED", 1, 0)])
             return Result()
 
     progress = _live_privilege_evidence_progress(
@@ -847,3 +866,141 @@ def test_family_conflicts_route_only_negative_family_members() -> None:
             standalone_id: "not_privileged",
         },
     ) == {negative_id}
+
+
+def test_evidence_submission_releases_slot_without_waiting_for_provider(monkeypatch) -> None:
+    events = []
+    monkeypatch.setattr(privilege_review_evidence, "submit_provider_batch", lambda *args: events.append("submit") or "JOB_STATE_PENDING")
+    monkeypatch.setattr(privilege_review_evidence, "poll_provider_batch", lambda *args: events.append("poll") or "JOB_STATE_RUNNING")
+    monkeypatch.setattr(privilege_review_evidence, "SetWorkflowID", lambda *args: nullcontext())
+    monkeypatch.setattr(privilege_review_evidence, "PRIVILEGE_EVIDENCE_PROVIDER_QUEUE", SimpleNamespace(
+        enqueue=lambda *args: events.append("enqueue-poller"),
+    ))
+    result = privilege_review_evidence.submit_batch_workflow.__wrapped__("batch", "actor", 15)
+    assert events == ["submit", "poll", "enqueue-poller"]
+    assert result == {"poll_workflow_id": "privilege-evidence-v6-provider-batch:batch"}
+
+
+def test_evidence_initial_poll_failure_preserves_accepted_batch(monkeypatch) -> None:
+    monkeypatch.setattr(privilege_review_evidence, "submit_provider_batch", lambda *args: "JOB_STATE_PENDING")
+    def unavailable(*args):
+        raise RuntimeError("status service unavailable")
+    monkeypatch.setattr(privilege_review_evidence, "poll_provider_batch", unavailable)
+    monkeypatch.setattr(privilege_review_evidence, "SetWorkflowID", lambda *args: nullcontext())
+    enqueued = []
+    monkeypatch.setattr(privilege_review_evidence, "PRIVILEGE_EVIDENCE_PROVIDER_QUEUE", SimpleNamespace(
+        enqueue=lambda *args: enqueued.append(args[1]),
+    ))
+    result = privilege_review_evidence.submit_batch_workflow.__wrapped__("batch", "actor", 15)
+    assert enqueued == ["batch"]
+    assert "fallback_document_ids" not in result
+
+
+def test_evidence_v6_enqueues_all_submissions_before_waiting(monkeypatch) -> None:
+    events = []
+    class Handle:
+        def __init__(self, batch_id):
+            self.batch_id = batch_id
+        def get_result(self):
+            events.append(("wait", self.batch_id))
+            return {"poll_workflow_id": self.batch_id}
+    def enqueue(_workflow, batch_id, *_args):
+        events.append(("enqueue", batch_id))
+        return Handle(batch_id)
+    for name in ("activate_evidence_first_assessment", "activate_records", "merge_family_evidence", "checkpoint_chunk_without_stopping", "complete"):
+        monkeypatch.setattr(privilege_review_evidence, name, lambda *args: None)
+    monkeypatch.setattr(privilege_review_evidence, "load_family_member_ids", lambda *args: [])
+    monkeypatch.setattr(privilege_review_evidence, "plan_provider_batches", lambda *args: {
+        "provider_batch_ids": ["batch-1", "batch-2"], "realtime_document_ids": [],
+    })
+    monkeypatch.setattr(privilege_review_evidence, "SetWorkflowID", lambda *args: nullcontext())
+    monkeypatch.setattr(privilege_review_evidence, "PRIVILEGE_EVIDENCE_SUBMISSION_QUEUE", SimpleNamespace(enqueue=enqueue))
+    monkeypatch.setattr(privilege_review_evidence.DBOS, "retrieve_workflow", lambda *args: SimpleNamespace(
+        get_result=lambda: {"fallback_document_ids": []},
+    ))
+    privilege_review_evidence.privilege_review_evidence_workflow_v6.__wrapped__("assessment", "actor", "program")
+    assert events == [("enqueue", "batch-1"), ("enqueue", "batch-2"), ("wait", "batch-1"), ("wait", "batch-2")]
+
+
+def test_adjudication_submission_enqueues_poller_without_waiting(monkeypatch) -> None:
+    events = []
+    module = privilege_review_adjudication
+    monkeypatch.setattr(module, "submit_provider_batch", lambda *args: events.append("submit") or "JOB_STATE_PENDING")
+    monkeypatch.setattr(module, "poll_provider_batch", lambda *args: events.append("poll") or "JOB_STATE_RUNNING")
+    monkeypatch.setattr(module, "SetWorkflowID", lambda *args: nullcontext())
+    def enqueue(_workflow, batch_id, actor, seconds, run_id):
+        events.append(("poller", batch_id, actor, seconds, run_id))
+    monkeypatch.setattr(module, "PRIVILEGE_ADJUDICATION_PROVIDER_QUEUE", SimpleNamespace(enqueue=enqueue))
+    result = module.submit_batch_workflow.__wrapped__("batch", "actor", 15, "run")
+    assert events == ["submit", "poll", ("poller", "batch", "actor", 15, "run")]
+    assert result == {"poll_workflow_id": "privilege-adjudication-v6-provider-batch:batch"}
+
+
+def test_adjudication_initial_poll_failure_keeps_remote_job(monkeypatch) -> None:
+    module = privilege_review_adjudication
+    monkeypatch.setattr(module, "submit_provider_batch", lambda *args: "JOB_STATE_PENDING")
+    def unavailable(*args):
+        raise RuntimeError("status service unavailable")
+    monkeypatch.setattr(module, "poll_provider_batch", unavailable)
+    monkeypatch.setattr(module, "SetWorkflowID", lambda *args: nullcontext())
+    enqueued = []
+    monkeypatch.setattr(module, "PRIVILEGE_ADJUDICATION_PROVIDER_QUEUE", SimpleNamespace(enqueue=lambda *args: enqueued.append(args[1])))
+    result = module.submit_batch_workflow.__wrapped__("batch", "actor", 15, "run")
+    assert enqueued == ["batch"]
+    assert "fallback_anchor_document_ids" not in result
+
+
+def test_adjudication_submission_failure_uses_fallback(monkeypatch) -> None:
+    module = privilege_review_adjudication
+    def unavailable(*args):
+        raise RuntimeError("upload failed")
+    monkeypatch.setattr(module, "submit_provider_batch", unavailable)
+    monkeypatch.setattr(module, "fallback_provider_batch", lambda batch, message: ["anchor"])
+    assert module.submit_batch_workflow.__wrapped__("batch", "actor", 15, "run") == {
+        "fallback_anchor_document_ids": ["anchor"],
+    }
+
+
+def test_adjudication_v6_enqueues_all_submissions_before_waiting(monkeypatch) -> None:
+    module = privilege_review_adjudication
+    events = []
+    class Handle:
+        def __init__(self, batch_id):
+            self.batch_id = batch_id
+        def get_result(self):
+            events.append(("wait", self.batch_id))
+            if self.batch_id == "batch-2":
+                return {"fallback_anchor_document_ids": ["anchor"]}
+            return {"poll_workflow_id": self.batch_id}
+    def enqueue(_workflow, batch_id, *_args):
+        events.append(("enqueue", batch_id))
+        return Handle(batch_id)
+    for name in ("activate", "sync_batch_search", "complete", "checkpoint_without_stopping"):
+        monkeypatch.setattr(module, name, lambda *args: None)
+    monkeypatch.setattr(module, "load_documents", lambda *args: [{"matter_document_id": "anchor"}])
+    monkeypatch.setattr(module, "plan_provider_batches", lambda *args: {
+        "provider_batch_ids": ["batch-1", "batch-2"], "realtime_anchor_document_ids": [],
+    })
+    monkeypatch.setattr(module, "SetWorkflowID", lambda *args: nullcontext())
+    monkeypatch.setattr(module, "PRIVILEGE_ADJUDICATION_SUBMISSION_QUEUE", SimpleNamespace(enqueue=enqueue))
+    monkeypatch.setattr(module.DBOS, "retrieve_workflow", lambda *args: SimpleNamespace(
+        get_result=lambda: {"results_recorded": True},
+    ))
+    def fallback(_workflow, run, actor, documents, ordinal):
+        events.append(("fallback", documents))
+        return SimpleNamespace(get_result=lambda: None)
+    monkeypatch.setattr(module, "PRIVILEGE_ADJUDICATION_CHUNK_QUEUE", SimpleNamespace(enqueue=fallback))
+    module.privilege_review_adjudication_workflow_v6.__wrapped__("run", "actor")
+    assert events == [
+        ("enqueue", "batch-1"), ("enqueue", "batch-2"),
+        ("wait", "batch-1"), ("wait", "batch-2"),
+        ("fallback", [{"matter_document_id": "anchor"}]),
+    ]
+
+
+def test_adjudication_submission_queue_uses_configured_bound() -> None:
+    from app.config import get_settings
+
+    queue = privilege_review_adjudication.PRIVILEGE_ADJUDICATION_SUBMISSION_QUEUE
+    assert queue.name == "privilege-review-adjudication-submissions"
+    assert queue.global_concurrency == get_settings().definition_assessment_provider_batch_concurrency

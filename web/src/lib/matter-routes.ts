@@ -7,6 +7,7 @@ export type MatterSection =
   | "facts-timeline"
   | "entities"
   | "entities-proposed"
+  | "entities-identity-analysis"
   | "analysis"
   | "review-programs"
   | "batches"
@@ -24,6 +25,7 @@ const SECTION_PATHS: Record<MatterSection, string> = {
   "facts-timeline": "/facts/timeline",
   entities: "/entities",
   "entities-proposed": "/entities/proposed",
+  "entities-identity-analysis": "/entities/identity-analysis",
   analysis: "/analysis",
   "review-programs": "/review-programs",
   batches: "/batches",
@@ -169,6 +171,7 @@ export function matterSectionFromPath(pathname: string): MatterSection | null {
     case "facts":
       return second === "timeline" ? "facts-timeline" : "facts";
     case "entities":
+      if (second === "identity-analysis") return "entities-identity-analysis";
       return second === "proposed" ? "entities-proposed" : "entities";
     case "classification":
     case "classification-models":

@@ -1,6 +1,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -16,6 +17,13 @@ from app.identity_domain_recommendations import (
     recommendation_result,
 )
 from app.job_executions import JobExecutionConflict
+from app.legal_team_discovery import (
+    DiscoveryMode,
+    LegalTeamDiscoveryError,
+    create_legal_team_run,
+    latest_legal_team_run,
+    load_legal_team_result,
+)
 from app.matter_entities import MatterEntityError
 from app.models import (
     Matter,
@@ -23,6 +31,7 @@ from app.models import (
     MatterIdentityAnalysis,
     MatterIdentityDomainDecision,
     MatterIdentityRecommendationRun,
+    WorkflowRun,
 )
 from app.schemas import (
     MatterIdentityAnalysisRead,
@@ -31,9 +40,54 @@ from app.schemas import (
     MatterIdentityDomainRecommendationPage,
     MatterIdentityRecommendationRunRead,
 )
-from app.workflows.dispatcher import enqueue_identity_analysis, enqueue_identity_domain_recommendations
+from app.workflows.dispatcher import (
+    enqueue_identity_analysis,
+    enqueue_identity_domain_recommendations,
+    enqueue_legal_team_discovery,
+)
 
 router = APIRouter(prefix="/v1/matters/{matter_id}/identity-analysis-jobs", tags=["matter identity analysis"])
+
+
+class LegalTeamDiscoveryRead(BaseModel):
+    id: uuid.UUID
+    status: str
+    current_stage: str | None
+    progress_completed: int
+    progress_total: int | None
+    failure_summary: str | None
+    candidate_count: int
+    proposed_count: int
+    matched_document_count: int
+    selected_document_count: int
+    failed_packet_count: int
+
+    @classmethod
+    def from_run(cls, run: WorkflowRun) -> "LegalTeamDiscoveryRead":
+        return cls(
+            id=run.id, status=run.status, current_stage=run.current_stage,
+            progress_completed=run.progress_completed, progress_total=run.progress_total,
+            failure_summary=run.failure_summary,
+            **{key: run.progress.get(key, 0) for key in (
+                "candidate_count", "proposed_count", "matched_document_count",
+                "selected_document_count", "failed_packet_count",
+            )},
+        )
+
+
+class LegalTeamCandidateRead(BaseModel):
+    name: str
+    title: str
+    organization: str
+    emails: list[str]
+    quote: str
+    document_id: uuid.UUID
+    document_label: str
+
+
+class LegalTeamCandidatePage(BaseModel):
+    candidates: list[LegalTeamCandidateRead]
+    total: int
 
 
 def _matter(db: Session, matter_id: uuid.UUID, principal: Principal, permission_key: str) -> Matter:
@@ -73,6 +127,65 @@ def _recommendation_run(
     if run is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Identity domain review not found")
     return run
+
+
+@router.post(
+    "/{analysis_id}/legal-team-discovery",
+    response_model=LegalTeamDiscoveryRead,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+def start_legal_team_discovery(
+    matter_id: uuid.UUID, analysis_id: uuid.UUID,
+    mode: DiscoveryMode = "legal_team",
+    principal: Principal = Depends(get_principal), db: Session = Depends(get_db),
+) -> LegalTeamDiscoveryRead:
+    matter = _matter(db, matter_id, principal, "entity.manage")
+    _matter(db, matter_id, principal, "document.view")
+    analysis = _analysis(db, matter_id, analysis_id)
+    try:
+        run, created = create_legal_team_run(db, matter, analysis, principal.user.id, mode=mode)
+        if created:
+            enqueue_legal_team_discovery(db, run.dbos_workflow_id, str(run.id))
+        db.commit()
+    except ValueError as exc:
+        db.rollback()
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    return LegalTeamDiscoveryRead.from_run(run)
+
+
+@router.get("/{analysis_id}/legal-team-discovery", response_model=LegalTeamDiscoveryRead | None)
+def get_legal_team_discovery(
+    matter_id: uuid.UUID, analysis_id: uuid.UUID,
+    mode: DiscoveryMode = "legal_team",
+    principal: Principal = Depends(get_principal), db: Session = Depends(get_db),
+) -> LegalTeamDiscoveryRead | None:
+    _matter(db, matter_id, principal, "entity.view")
+    _matter(db, matter_id, principal, "document.view")
+    _analysis(db, matter_id, analysis_id)
+    run = latest_legal_team_run(db, matter_id, analysis_id, mode)
+    return LegalTeamDiscoveryRead.from_run(run) if run else None
+
+
+@router.get("/{analysis_id}/legal-team-discovery/candidates", response_model=LegalTeamCandidatePage)
+def get_legal_team_candidates(
+    matter_id: uuid.UUID, analysis_id: uuid.UUID,
+    offset: int = Query(default=0, ge=0), limit: int = Query(default=25, ge=1, le=100),
+    mode: DiscoveryMode = "legal_team",
+    principal: Principal = Depends(get_principal), db: Session = Depends(get_db),
+) -> LegalTeamCandidatePage:
+    _matter(db, matter_id, principal, "entity.view")
+    _matter(db, matter_id, principal, "document.view")
+    _analysis(db, matter_id, analysis_id)
+    run = latest_legal_team_run(db, matter_id, analysis_id, mode)
+    artifact_id = run.progress.get("result_artifact_id") if run else None
+    if not run or not artifact_id:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Legal team discovery is still pending.")
+    db.commit()
+    try:
+        candidates = load_legal_team_result(run, uuid.UUID(artifact_id), principal.user.id)["candidates"]
+    except LegalTeamDiscoveryError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    return LegalTeamCandidatePage(candidates=candidates[offset:offset + limit], total=len(candidates))
 
 
 @router.post("", response_model=MatterIdentityAnalysisRead, status_code=status.HTTP_202_ACCEPTED)

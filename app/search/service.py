@@ -1986,6 +1986,11 @@ def sync_review_batch_search(batch_id: uuid.UUID, settings: Settings | None = No
                     )
             for offset in range(0, len(document_ids), settings.search_bulk_batch_size):
                 page = document_ids[offset : offset + settings.search_bulk_batch_size]
+                # Keep the transaction holding the matter search lock alive
+                # while bulk pages are written to the external search service.
+                # Otherwise a large batch can finish indexing but lose its DB
+                # connection before persisting the final READY status.
+                db.execute(select(1))
                 client.bulk(
                     generation.index_name,
                     (
@@ -2014,6 +2019,7 @@ def sync_review_batch_search(batch_id: uuid.UUID, settings: Settings | None = No
                         for document_id in page
                     ),
                 )
+            db.execute(select(1))
             client.refresh(generation.index_name)
             batch.search_status = "READY"
             batch.search_error_message = None

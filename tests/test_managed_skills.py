@@ -247,6 +247,7 @@ def test_standard_assessment_skills_are_idempotent(db, root_admin) -> None:
     bindings = list(db.scalars(select(WorkflowSkillBinding).where(WorkflowSkillBinding.scope == "SYSTEM")))
     assert {skill.key for skill in skills} == {
         "identity_domain_law_firm_review",
+        "matter_legal_team_extraction",
         "matter_definition_criterion_adjudication",
         "matter_definition_evidence_extraction",
         "matter_definition_evidence_narrative",
@@ -257,6 +258,7 @@ def test_standard_assessment_skills_are_idempotent(db, root_admin) -> None:
     }
     assert {binding.role_key for binding in bindings} == {
         "domain_reviewer",
+        "legal_role_extraction",
         "criterion_adjudication",
         "evidence_extraction",
         "narrative",

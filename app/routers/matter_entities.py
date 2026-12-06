@@ -35,6 +35,7 @@ from app.schemas import (
     MatterEntityUpdate,
     MatterEntityVariantCreate,
     MatterEntityVariantRead,
+    OrganizationCategoryLiteral,
 )
 
 router = APIRouter(prefix="/v1/matters/{matter_id}/entities", tags=["matter entities"])
@@ -128,6 +129,7 @@ def list_entities(
     entity_status: list[str] = Query(default=[], alias="status"),
     limit: int = Query(default=50, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
+    organization_category: OrganizationCategoryLiteral | None = Query(default=None),
     principal: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> MatterEntityPage:
@@ -137,6 +139,8 @@ def list_entities(
     statement = select(MatterEntity).where(MatterEntity.matter_id == matter_id, MatterEntity.parent_id.is_(None))
     if entity_type:
         statement = statement.where(MatterEntity.entity_type == entity_type)
+    if organization_category is not None:
+        statement = statement.where(MatterEntity.organization_category == organization_category)
     if entity_status:
         statement = statement.where(MatterEntity.status.in_(entity_status))
     if q and q.strip():

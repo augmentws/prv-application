@@ -328,6 +328,14 @@ To limit Core table growth:
   only missing or invalid provider items through the real-time path. An unrecoverable family becomes an explicit
   exception rather than failing unrelated families. The resulting values are stored on a reviewable batch and are not
   published to matter coding without human action.
+- Each recommendation run freezes the matter's current confirmed identities and matches them against the email
+  headers already saved with the evidence packets. Exact email and alias matches take precedence. For a header
+  containing only a name, an exact normalized match must identify a single confirmed person. Matches distinguish
+  the target document's participants from those of related family members. Adjudication receives these matches
+  as role context alongside the original cited observations. Empty criterion packets keep their deterministic
+  handling.
+- At the human review gate, **Re-adjudicate with updated identities** opens a fresh recommendation attempt against
+  the same saved evidence. The prior recommendation batches remain available for comparison.
 - Deterministic, matter-approved family rules.
 - Human review queues and promotion to the operational privilege field. The program now stops at this explicit gate;
   the authoritative review and promotion workflow remains open.

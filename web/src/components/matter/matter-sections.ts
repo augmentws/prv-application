@@ -50,6 +50,7 @@ const SECTION_PARENTS: Partial<Record<MatterSection, MatterSection>> = {
   "metadata-groups": "metadata",
   "facts-timeline": "facts",
   "entities-proposed": "entities",
+  "entities-identity-analysis": "entities",
 };
 
 export function matterNavTarget(section: MatterSection): MatterSection {

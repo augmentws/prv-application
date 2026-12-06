@@ -34,6 +34,7 @@ from app.evidence_first_contracts import (
 )
 from app.evidence_first_managed import require_evidence_shadow_enabled
 from app.models import ModelInvocation, SkillDefinitionVersion, SkillRun, WorkflowRun, WorkflowStepRun
+from app.privilege_adjudication_identity import ADJUDICATION_IDENTITY_INSTRUCTIONS
 from app.provider_usage import external_model_identity
 from app.skill_execution import execute_skill_run
 from app.workflow_specs import MATTER_DEFINITION_EVIDENCE_ADJUDICATION_SHADOW_SPEC
@@ -144,6 +145,7 @@ class ManagedCriterionAdjudicator:
             output_schema=model_call.application_schema,
             provider_output_schema=model_call.provider_schema,
             limits=self.skill_version.limits,
+            additional_instructions=ADJUDICATION_IDENTITY_INSTRUCTIONS if plan.identity_context else None,
             usage_job_type="MATTER_DEFINITION_EVIDENCE_ADJUDICATION_SHADOW",
             model=self.model if self.model is not None else self.resolved_model,
         )
@@ -184,12 +186,17 @@ class ManagedCriterionAdjudicator:
             observation_ids=list(packet.observation_ids),
             provider=plan.role_binding.provider,
         )
+        dynamic_input = {"evidence_packet": [value.model_dump(mode="json") for value in evidence_packet]}
+        if plan.identity_context:
+            dynamic_input["confirmed_participant_identities"] = [
+                identity.model_dump(mode="json") for identity in plan.identity_context
+            ]
         return PreparedCriterionAdjudicationModelCall(
             stable_context={
                 "review_guidance": self.review_guidance,
                 "criterion": criterion.model_dump(mode="json"),
             },
-            dynamic_input={"evidence_packet": [value.model_dump(mode="json") for value in evidence_packet]},
+            dynamic_input=dynamic_input,
             application_schema=application_schema,
             provider_schema=provider_schema,
             cache_identity={

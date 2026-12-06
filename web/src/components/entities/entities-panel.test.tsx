@@ -3,16 +3,28 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { EntitiesPanel, type EntitiesTab } from "@/components/entities/entities-panel";
+import type { EntitiesTab } from "@/components/entities/entities-panel";
+import { LegalTeamDiscovery } from "@/components/entities/legal-team-discovery";
+import { EntitiesSection } from "@/components/matter/sections/entities-section";
 import { coreApi } from "@/lib/api-client";
 
 const replace = vi.fn();
+const push = vi.fn();
 let currentParams = new URLSearchParams();
+let canManageEntities = true;
 
 vi.mock("next/navigation", () => ({
-  useRouter: () => ({ replace }),
+  useRouter: () => ({ replace, push }),
   usePathname: () => "/app/clients/client-1/matters/matter-1/entities",
   useSearchParams: () => currentParams,
+}));
+vi.mock("@/components/matter/matter-context", () => ({
+  useMatter: () => ({
+    clientId: "client-1",
+    matterId: "matter-1",
+    permissionKeys: new Set(canManageEntities ? ["entity.view", "entity.manage"] : ["entity.view"]),
+    permissions: { isPending: false, error: null },
+  }),
 }));
 vi.mock("@/lib/api-client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api-client")>();
@@ -43,11 +55,12 @@ function entity(overrides: Record<string, unknown> = {}) {
   };
 }
 
-function renderPanel(tab: EntitiesTab, canManage = true) {
+function renderPanel(tab: EntitiesTab | "identity-analysis", canManage = true) {
+  canManageEntities = canManage;
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <EntitiesPanel clientId="client-1" matterId="matter-1" tab={tab} canManage={canManage} />
+      <EntitiesSection tab={tab} />
     </QueryClientProvider>,
   );
 }
@@ -81,6 +94,29 @@ function listRequest() {
 }
 
 describe("EntitiesPanel", () => {
+  it("separates selected documents from pending people and links to the people queue", async () => {
+    vi.mocked(coreApi).mockImplementation(async (path) => {
+      if (path.endsWith("/legal-team-discovery")) return {
+        id: "run-1", status: "COMPLETED", matched_document_count: 922,
+        selected_document_count: 52, candidate_count: 7, proposed_count: 1, failed_packet_count: 0,
+      } as never;
+      if (path.includes("/candidates?")) return { candidates: [], total: 0 } as never;
+      if (path.includes("status=PROPOSED&entity_type=PERSON")) return { items: [], total: 2 } as never;
+      throw new Error(`Unexpected request ${path}`);
+    });
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <LegalTeamDiscovery clientId="client-1" matterId="matter-1" analysisId="analysis-1" canManage />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByRole("link", { name: "Review proposed people" })).toHaveAttribute(
+      "href", "/app/clients/client-1/matters/matter-1/entities/proposed?etype=PERSON",
+    );
+    expect(screen.getByText("Documents selected").nextElementSibling).toHaveTextContent("52");
+    expect(screen.getByText("New people proposed by this run").nextElementSibling).toHaveTextContent("1");
+    expect((await screen.findByText("People awaiting review in this matter")).nextElementSibling).toHaveTextContent("2");
+  });
+
   it("lists confirmed entities in the directory with variants, organization and fact counts", async () => {
     renderPanel("directory");
     expect(await screen.findByRole("link", { name: "Jane Smith" })).toHaveAttribute("href", "/app/clients/client-1/matters/matter-1/entities/entity-1");
@@ -88,6 +124,10 @@ describe("EntitiesPanel", () => {
     expect(await screen.findByText("General Counsel, Acme Corp")).toBeInTheDocument();
     expect(listRequest().get("status")).toBe("CONFIRMED");
     expect(screen.queryByRole("button", { name: "Confirm Jane Smith" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Identity Analysis" })).not.toBeInTheDocument();
+    expect(vi.mocked(coreApi).mock.calls.some(([path]) => path.includes("/identity-analysis-jobs"))).toBe(false);
+    await userEvent.click(screen.getByRole("tab", { name: "Identity Analysis" }));
+    expect(push).toHaveBeenCalledWith("/app/clients/client-1/matters/matter-1/entities/identity-analysis");
   });
 
   it("puts search and type in the URL", async () => {
@@ -97,6 +137,22 @@ describe("EntitiesPanel", () => {
     await user.type(screen.getByRole("textbox", { name: "Search entities" }), "smith");
     await user.click(screen.getByRole("button", { name: "Search" }));
     expect(replace).toHaveBeenCalledWith("/app/clients/client-1/matters/matter-1/entities?eq=smith", { scroll: false });
+  });
+
+  it("filters proposed organizations by category and resets the page on a change", async () => {
+    const user = userEvent.setup();
+    currentParams = new URLSearchParams("ecategory=LAW_FIRM&epage=3");
+    renderPanel("proposed");
+    await waitFor(() => expect(listRequest().get("organization_category")).toBe("LAW_FIRM"));
+    expect(listRequest().get("entity_type")).toBe("ORGANIZATION");
+    expect(listRequest().get("status")).toBe("PROPOSED");
+    expect(listRequest().get("offset")).toBe("100");
+    await user.click(screen.getByRole("combobox", { name: "Organization category" }));
+    await user.click(screen.getByRole("option", { name: "Corporation" }));
+    expect(replace).toHaveBeenLastCalledWith(
+      "/app/clients/client-1/matters/matter-1/entities?etype=ORGANIZATION&ecategory=CORPORATION",
+      { scroll: false },
+    );
   });
 
   it("reviews proposed entities, warning before a rejection removes them from facts", async () => {
@@ -166,8 +222,10 @@ describe("EntitiesPanel", () => {
 
   it("manually starts matter Identity Analysis without attaching it to an entity", async () => {
     const user = userEvent.setup();
-    renderPanel("directory");
+    renderPanel("identity-analysis");
     await screen.findByText("No Identity Analysis has been run for this matter.");
+    expect(screen.getByRole("tab", { name: "Identity Analysis" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("textbox", { name: "Search entities" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Run Identity Analysis" }));
     await waitFor(() => expect(vi.mocked(coreApi).mock.calls.some(([path, init]) =>
       path === "/v1/matters/matter-1/identity-analysis-jobs" && init?.method === "POST",
@@ -208,11 +266,17 @@ describe("EntitiesPanel", () => {
         accepted = true;
         return {} as never;
       }
+      if (/\/identity-analysis-jobs\/analysis-1\/legal-team-discovery(?:\?mode=outside_counsel)?$/.test(path)) {
+        return (init?.method === "POST" ? {
+          id: "legal-run-1", status: "QUEUED", current_stage: "QUEUED",
+          progress_completed: 0, progress_total: null, failure_summary: null,
+        } : null) as never;
+      }
       if (fallback) return fallback(path, init);
       throw new Error(`Unexpected request ${path}`);
     });
 
-    renderPanel("directory");
+    renderPanel("identity-analysis");
     expect(await screen.findByText("Example Law LLP")).toBeInTheDocument();
     expect(screen.getByText(/does not establish representation or make any document privileged/)).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Accept organization" }));
@@ -226,5 +290,14 @@ describe("EntitiesPanel", () => {
     });
     await waitFor(() => expect(screen.queryByText("Example Law LLP")).not.toBeInTheDocument());
     expect(screen.getByText(/0 proposed · 0 already confirmed · 0 legacy candidates · 1 accepted · 0 rejected/)).toBeInTheDocument();
+    await user.click(await screen.findByRole("button", { name: "Find legal team members" }));
+    await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("Queued"));
+    expect(vi.mocked(coreApi).mock.calls.some(([path, init]) =>
+      path.endsWith("/analysis-1/legal-team-discovery") && init?.method === "POST",
+    )).toBe(true);
+    await user.click(await screen.findByRole("button", { name: "Find outside counsel candidates" }));
+    await waitFor(() => expect(vi.mocked(coreApi).mock.calls.some(([path, init]) =>
+      path.endsWith("/analysis-1/legal-team-discovery?mode=outside_counsel") && init?.method === "POST",
+    )).toBe(true));
   });
 });

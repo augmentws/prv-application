@@ -4,11 +4,15 @@ import asyncio
 import hashlib
 import json
 import uuid
+from contextlib import nullcontext
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+
+from app import evidence_adjudication_launcher, privilege_adjudication_batches
 from app.artifact_gateway import WorkflowArtifactReference
 from app.evidence_adjudication_artifacts import (
     ANALYSIS_ADJUDICATION_PLAN_SCHEMA_VERSION,
@@ -74,10 +78,20 @@ from app.evidence_narrative_projection import (
     narrative_result_bytes,
 )
 from app.model_execution import content_hash
+from app.models import (
+    Matter,
+    MatterDefinitionAssessmentRun,
+    MatterDefinitionRevision,
+    ReviewBatchRun,
+    SkillDefinitionVersion,
+    User,
+)
+from app.privilege_adjudication_identity import AdjudicationIdentitySignal
 from app.workflow_specs import (
     MATTER_DEFINITION_EVIDENCE_ADJUDICATION_SHADOW_SPEC,
     MATTER_DEFINITION_EVIDENCE_NARRATIVE_SHADOW_SPEC,
 )
+from app.workflows import evidence_assessments
 from artifact_service.workflow_artifact_types import ArtifactType
 from artifact_service.workflow_artifacts import allowed_media_types, workflow_artifact_max_bytes
 
@@ -138,6 +152,7 @@ def _plan(
     *,
     complete: bool = True,
     second_semantics: str = "POSITIVE",
+    identity_context: tuple[AdjudicationIdentitySignal, ...] = (),
 ) -> tuple[CriterionAdjudicationPlan, CompactedEvidenceObservations]:
     observations = _observations(complete=complete)
     catalog = freeze_criterion_catalog(
@@ -184,9 +199,31 @@ def _plan(
             client_id=uuid.UUID(int=2),
             matter_id=uuid.UUID(int=3),
             matter_document_id=uuid.UUID(int=4),
+            identity_context=identity_context,
         ),
         observations,
     )
+
+
+def test_identity_context_changes_reusable_model_packet_without_changing_observations():
+    baseline, original = _plan()
+    identity = AdjudicationIdentitySignal(
+        entity_id=uuid.UUID(int=50),
+        source_document_id=baseline.matter_document_id,
+        source_is_target=True,
+        header="FROM",
+        matched_by="CONFIRMED_NAME",
+        name="Sara Shackleton",
+        title="Senior Counsel",
+    )
+    plan, saved = _plan(identity_context=(identity,))
+    assert baseline.plan_hash != plan.plan_hash
+    assert baseline.packets[0].unit_id != plan.packets[0].unit_id
+    assert baseline.packets[1].unit_id == plan.packets[1].unit_id
+    assert baseline.packets[0].observation_ids == plan.packets[0].observation_ids
+    assert saved == original
+    assert CriterionAdjudicationPlan.model_validate_json(plan.model_dump_json()) == plan
+    assert "identity_context" not in baseline.model_dump(mode="json")
 
 
 def _evaluation_plan(
@@ -208,6 +245,107 @@ def _evaluation_plan(
             ),
         ),
     )
+
+
+def test_privilege_batch_and_realtime_use_recommendation_pin_with_older_evidence(monkeypatch) -> None:
+    launcher = evidence_adjudication_launcher
+    assessment_id = uuid.uuid4()
+    review_run_id = uuid.uuid4()
+    old_model = "google:gemini-3.7-flash"
+    pinned_model = "google:gemini-3.8-flash"
+    old_plan, observations = _plan()
+    role_key = "criterion_adjudication"
+    version = SimpleNamespace(
+        id=old_plan.role_binding.skill_definition_version_id,
+        skill_definition_id=uuid.uuid4(),
+        model_key="matter-definition-criterion-adjudication",
+        instructions="Adjudicate criterion evidence.",
+        model_policy={},
+        required_capabilities=[],
+    )
+    snapshot = {role_key: {
+        "skill_definition_version_id": str(version.id),
+        "skill_definition_id": str(version.skill_definition_id),
+    }}
+    resolve_bindings = MagicMock(return_value={role_key: (None, None, version)})
+    monkeypatch.setattr(launcher, "resolve_workflow_skill_bindings", resolve_bindings)
+    monkeypatch.setattr(launcher, "binding_snapshot", lambda _bindings: snapshot)
+    resolve_model = MagicMock(return_value=pinned_model)
+    monkeypatch.setattr(launcher, "resolve_agent_model", resolve_model)
+    db = MagicMock()
+    frozen = launcher.freeze_privilege_adjudication_configuration(db, tenant_id=old_plan.tenant_id)
+    assert frozen == {"binding_snapshot": snapshot, "resolved_model": pinned_model}
+
+    assessment = SimpleNamespace(
+        id=assessment_id,
+        matter_id=old_plan.matter_id,
+        matter_definition_revision_id=old_plan.guidance_revision_id,
+        definition_content_hash=old_plan.guidance_content_hash,
+        configuration_snapshot={
+            "retrieval_plan": {},
+            "evidence_first_orchestration": {"stages": {"ADJUDICATION": {
+                "configuration_hash": content_hash({"binding_snapshot": snapshot, "resolved_model": old_model}),
+            }}},
+        },
+    )
+    review_run = SimpleNamespace(configuration_snapshot={
+        "source_evidence_assessment_id": str(assessment_id),
+        "privilege_adjudication_configuration": frozen,
+    })
+    reference = _artifact_reference(ArtifactType.ANALYSIS_OBSERVATIONS)
+    records = {
+        MatterDefinitionAssessmentRun: assessment,
+        Matter: SimpleNamespace(id=old_plan.matter_id, client_id=old_plan.client_id,
+                                client=SimpleNamespace(tenant_id=old_plan.tenant_id)),
+        MatterDefinitionRevision: SimpleNamespace(id=old_plan.guidance_revision_id, content_markdown="guidance"),
+        SkillDefinitionVersion: version,
+        ReviewBatchRun: review_run,
+        User: SimpleNamespace(id=uuid.uuid4()),
+    }
+    db.get.side_effect = lambda model, _id: records[model]
+    catalog = freeze_criterion_catalog([{
+        "criterion_key": "attorney_client_privilege",
+        "display_label": "Attorney-client privilege",
+        "instruction_text": "Identify confidential requests for legal advice.",
+    }])
+    extraction_plan = _evaluation_plan(old_plan, observations)
+    extraction_plan.guidance_revision_id = old_plan.guidance_revision_id
+    extraction_plan.guidance_content_hash = old_plan.guidance_content_hash
+    extraction_plan.criterion_catalog_hash = catalog.catalog_hash
+    monkeypatch.setattr(launcher, "_require_shadow_operator", lambda user, **_kwargs: user)
+    monkeypatch.setattr(launcher, "criterion_catalog_from_retrieval_plan", lambda _plan: catalog)
+    monkeypatch.setattr(launcher, "get_workflow_artifact_reference", lambda **_kwargs: reference)
+    monkeypatch.setattr(launcher, "find_workflow_artifact_reference", lambda **_kwargs: reference)
+    monkeypatch.setattr(launcher, "_copy_verified_artifact", lambda *_args, **_kwargs: b"")
+    monkeypatch.setattr(launcher, "load_compacted_observations_bytes", lambda _bytes: observations)
+    monkeypatch.setattr(launcher, "load_evaluation_plan_bytes", lambda _bytes: extraction_plan)
+    monkeypatch.setattr(launcher, "scope_family_observation_results", lambda _plan, data, **_kwargs: data)
+    resolve_model.return_value = "google:changed-after-launch"
+
+    batch = privilege_adjudication_batches._prepare(
+        db,
+        review_run=review_run,
+        document={
+            "observations_artifact_id": str(reference.artifact_id),
+            "matter_document_id": str(old_plan.matter_document_id),
+        },
+        actor_user_id=records[User].id,
+    )
+    monkeypatch.setattr(evidence_assessments, "SessionLocal", lambda: nullcontext(db))
+    execute = AsyncMock(return_value={"status": "COMPLETED"})
+    monkeypatch.setattr(evidence_assessments, "execute_prepared_adjudication_shadow", execute)
+    args = (str(assessment_id), str(reference.artifact_id), str(records[User].id), str(old_plan.matter_document_id))
+    assert evidence_assessments.execute_adjudication.__wrapped__(*args, str(review_run_id)) == {"status": "COMPLETED"}
+    realtime = execute.await_args.args[1]
+    assert realtime.resolved_model == batch.resolved_model == pinned_model
+    assert realtime.launch_key == batch.launch_key
+    assert realtime.plan.role_binding.skill_definition_version_id == version.id
+    assert realtime.observations is observations
+    resolve_bindings.assert_called_once()
+    resolve_model.assert_called_once()
+
+    with pytest.raises(ValueError, match="Active adjudication binding differs from the frozen assessment"):
+        evidence_assessments.execute_adjudication.__wrapped__(*args)
 
 
 def _model_attempt(
@@ -1291,7 +1429,16 @@ def test_artifact_repository_reuses_verified_outputs_from_an_earlier_workflow(
 
 
 def test_managed_adjudicator_attaches_sole_missing_reference(monkeypatch) -> None:
-    plan, observations = _plan()
+    identity = AdjudicationIdentitySignal(
+        entity_id=uuid.UUID(int=50),
+        source_document_id=uuid.UUID(int=4),
+        source_is_target=True,
+        header="FROM",
+        matched_by="CONFIRMED_NAME",
+        name="Sara Shackleton",
+        title="Senior Counsel",
+    )
+    plan, observations = _plan(identity_context=(identity,))
     catalog = freeze_criterion_catalog(
         [
             {
@@ -1377,4 +1524,6 @@ def test_managed_adjudicator_attaches_sole_missing_reference(monkeypatch) -> Non
         ),
     )
     assert captured["dynamic_input"]["evidence_packet"][0]["fact"].startswith("A client")
+    assert captured["dynamic_input"]["confirmed_participant_identities"] == [identity.model_dump(mode="json")]
+    assert "name-only match" in captured["additional_instructions"]
     assert captured["model"] == "google:gemini-3.7-flash"

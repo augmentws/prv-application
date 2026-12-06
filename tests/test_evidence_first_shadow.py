@@ -612,3 +612,101 @@ def test_single_attempt_lookup_key_matches_fragment_derivation() -> None:
         unit_id=result.unit_id,
         attempt=result.attempt,
     ) == observation_fragment_derivation_key(plan, [result])
+
+
+def test_expired_batch_standard_recovery_retries_overload_and_reuses_artifact(monkeypatch):
+    from pydantic_ai.exceptions import ModelHTTPError
+
+    import app.privilege_evidence_batches as batches
+    from app.privilege_evidence_batches import _execute_recovery_unit
+
+    plan = _plan()
+    unit = plan.extraction_units[0]
+    repository = MemoryShadowRepository()
+    calls, waits = [], []
+
+    async def sleep(seconds):
+        waits.append(seconds)
+
+    async def extract(plan, unit, attempt):
+        calls.append(attempt)
+        if attempt == 1:
+            raise ModelHTTPError(503, 'test-model', {'error': 'overloaded'})
+        return _unit_result(plan, unit.ordinal, attempt=attempt)
+
+    monkeypatch.setattr(batches.asyncio, 'sleep', sleep)
+    first = asyncio.run(_execute_recovery_unit(plan, unit, repository=repository, extractor=extract))
+    second = asyncio.run(_execute_recovery_unit(plan, unit, repository=repository, extractor=extract))
+    assert calls == [1, 2]
+    assert waits == [2]
+    assert first.results[-1].status == 'COMPLETED'
+    assert second.reused is True
+
+
+def test_expired_batch_standard_recovery_has_durable_retry_budget(monkeypatch):
+    from pydantic_ai.exceptions import ModelHTTPError
+
+    import app.privilege_evidence_batches as batches
+    from app.privilege_evidence_batches import _execute_recovery_unit
+
+    plan = _plan()
+    unit = plan.extraction_units[0]
+    repository = MemoryShadowRepository()
+    calls = []
+
+    async def sleep(seconds):
+        pass
+
+    async def extract(plan, unit, attempt):
+        calls.append(attempt)
+        raise ModelHTTPError(503, 'test-model', {'error': 'overloaded'})
+
+    monkeypatch.setattr(batches.asyncio, 'sleep', sleep)
+    for _ in range(2):
+        result = asyncio.run(_execute_recovery_unit(plan, unit, repository=repository, extractor=extract))
+        assert result.results[-1].status == 'FAILED'
+    assert calls == [1, 2, 3]
+
+
+def test_expired_batch_recovery_does_not_repeat_permanent_request_error():
+    from pydantic_ai.exceptions import ModelHTTPError
+
+    from app.privilege_evidence_batches import _execute_recovery_unit
+
+    plan = _plan()
+    unit = plan.extraction_units[0]
+    repository = MemoryShadowRepository()
+    calls = []
+
+    async def extract(plan, unit, attempt):
+        calls.append(attempt)
+        raise ModelHTTPError(400, 'test-model', {'error': 'invalid_request'})
+
+    for _ in range(2):
+        outcome = asyncio.run(_execute_recovery_unit(plan, unit, repository=repository, extractor=extract))
+        assert outcome.results[-1].status == 'FAILED'
+    assert calls == [1]
+
+
+def test_batch_import_reuses_successful_standard_recovery_attempt(monkeypatch):
+    from types import SimpleNamespace
+
+    from app import privilege_evidence_batches as batches
+
+    plan = _plan()
+    unit = plan.extraction_units[0]
+    repository = MemoryShadowRepository()
+    reference = repository.persist_plan(plan)
+    repository.persist_attempt(plan, reference.artifact_id, _unit_result(plan, 1, attempt=1, status='FAILED'))
+    repository.persist_attempt(plan, reference.artifact_id, _unit_result(plan, 1, attempt=2))
+    workflow = SimpleNamespace(id=uuid.uuid4(), initiated_by_user_id=uuid.uuid4())
+    monkeypatch.setattr(batches, '_prepared_extraction', lambda *args, **kwargs: object())
+    monkeypatch.setattr(batches, '_extractor', lambda *args: (workflow, None, SimpleNamespace(plan=plan), None))
+    monkeypatch.setattr(batches, 'WorkflowEvidenceShadowArtifactRepository', lambda **kwargs: repository)
+    # Neither the errored provider response nor a skill-run lookup should be reached.
+    batches._apply_batch_unit(
+        object(), batch=SimpleNamespace(assessment_run_id=uuid.uuid4()),
+        item={'document_id': str(uuid.uuid4()), 'workflow_run_id': str(workflow.id),
+              'unit_id': unit.unit_id, 'plan_hash': plan.plan_hash},
+        response=SimpleNamespace(error='batch_expired'), actor_user_id=workflow.initiated_by_user_id,
+    )

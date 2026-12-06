@@ -39,6 +39,16 @@ def utcnow() -> datetime:
 
 MATERIALIZATION_CHUNK_SIZE = 1_000
 FAMILY_LOOKUP_CHUNK_SIZE = 5_000
+SEARCH_BATCH_SELECTION_TYPES = frozenset(
+    {"SEARCH_QUERY", "SAVED_SEARCH", "RANDOM_SAVED_SEARCH", "COMPOSITE_SAVED_SEARCH"}
+)
+
+
+def is_privilege_program_population_batch(batch: ReviewBatch) -> bool:
+    return (
+        batch.selection_type == "ALL_MATTER"
+        and batch.selection_definition.get("created_by") == "PRIVILEGE_REVIEW_PROGRAM"
+    )
 
 
 def create_review_batch_execution(
@@ -126,6 +136,14 @@ def retry_review_batch_execution(
         notification_parent_type=current.notification_parent_type,
         notification_parent_id=current.notification_parent_id,
     )
+
+
+def queue_privilege_population_search(db: Session, batch: ReviewBatch) -> None:
+    """Queue projection for a frozen population whose row is locked or newly created."""
+    from app.workflows.dispatcher import enqueue_review_batch
+
+    batch.search_status = "QUEUED"
+    enqueue_review_batch(db, f"{batch.workflow_id}:search", str(batch.id))
 
 
 def _active_execution(db: Session, batch_id: uuid.UUID) -> WorkflowRun | None:
@@ -485,6 +503,23 @@ def active_search_index_generation(db: Session, matter_id: uuid.UUID) -> SearchI
     return generation
 
 
+def require_search_batch_generation(
+    db: Session, matter_id: uuid.UUID, settings: Settings
+) -> SearchIndexGeneration:
+    if not settings.search_enabled:
+        raise ValueError("Search is disabled. Enable matter search before creating a batch from search results.")
+    generation = active_search_index_generation(db, matter_id)
+    client = OpenSearchClient(settings)
+    try:
+        if client.alias_indices(generation.alias_name) != [generation.index_name]:
+            raise ValueError(
+                "The matter search index is not available. Restore the active index before creating a batch from search results."
+            )
+    finally:
+        client.close()
+    return generation
+
+
 def search_index_generation_snapshot(generation: SearchIndexGeneration) -> dict[str, object]:
     return {
         "id": str(generation.id),
@@ -686,7 +721,7 @@ def materialize_review_batch(db: Session, batch_id: uuid.UUID, settings: Setting
     try:
         if batch.selection_type == "COMPOSITE_SAVED_SEARCH":
             document_ids = _composite_saved_search_document_ids(db, batch, matter, settings)
-        elif batch.selection_type in {"SEARCH_QUERY", "SAVED_SEARCH", "RANDOM_SAVED_SEARCH"}:
+        elif batch.selection_type in SEARCH_BATCH_SELECTION_TYPES:
             document_ids = _search_document_ids(db, batch, matter, settings)
             if batch.selection_type == "RANDOM_SAVED_SEARCH":
                 document_ids = _sample_document_ids(document_ids, batch)

@@ -1,5 +1,6 @@
 import json
 import uuid
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
@@ -19,6 +20,7 @@ from app.models import (
     AnalysisTaskExecutionProfile,
     ClassificationModel,
     Matter,
+    MatterDefinitionAssessmentProviderBatch,
     MatterDefinitionAssessmentRun,
     MatterDocument,
     MetadataDefinition,
@@ -30,6 +32,7 @@ from app.models import (
     ReviewProgramChild,
     ReviewProgramCompletionReport,
     ReviewProgramRun,
+    WorkflowRun,
 )
 from app.privilege_backtests import build_privilege_backtest_cohort
 from app.privilege_review_programs import (
@@ -61,6 +64,7 @@ from app.review_programs import (
     prepare_review_program_negative_population_qc_inventory,
     preview_review_program_classifier_improvement,
     reconcile_review_program_run,
+    refresh_privilege_adjudication_action_contract,
     refresh_privilege_evidence_action_contract,
     reset_review_program_discovery_qa,
     resolve_review_program_action,
@@ -168,6 +172,20 @@ def _live_privilege_evidence_progress(
         ).all()
     }
     queued = counts.get("QUEUED", 0)
+    batch_rows = db.execute(
+        select(
+            MatterDefinitionAssessmentProviderBatch.status,
+            func.count(),
+            func.count().filter(MatterDefinitionAssessmentProviderBatch.last_polled_at.is_(None)),
+        )
+        .where(MatterDefinitionAssessmentProviderBatch.review_batch_run_id == review_batch_run_id)
+        .group_by(MatterDefinitionAssessmentProviderBatch.status)
+    ).all()
+    batch_counts = {status: count for status, count, _unpolled in batch_rows}
+    unpolled = sum(count for status, _total, count in batch_rows if status in {"SUBMITTED", "RUNNING"})
+    finalized = sum(batch_counts.get(value, 0) for value in (
+        "COMPLETED", "COMPLETED_WITH_ERRORS", "FAILED", "CANCELED",
+    ))
     progress["privilege_evidence"] = {
         **evidence,
         "state": (
@@ -178,7 +196,57 @@ def _live_privilege_evidence_progress(
         "completed_document_count": counts.get("COMPLETED", 0),
         "failed_document_count": counts.get("FAILED", 0),
         "queued_document_count": queued,
+        "in_progress_document_count": counts.get("IN_PROGRESS", 0),
+        "provider_batch_count": sum(batch_counts.values()),
+        "provider_batch_unpolled_count": unpolled,
+        "provider_batch_queued_count": batch_counts.get("QUEUED", 0),
+        "provider_batch_submitted_count": batch_counts.get("SUBMITTED", 0),
+        "provider_batch_running_count": batch_counts.get("RUNNING", 0),
+        "provider_batch_completed_count": finalized,
+        "provider_batch_active_count": sum(batch_counts.get(value, 0) for value in (
+            "QUEUED", "SUBMITTED", "RUNNING",
+        )),
     }
+    return progress
+
+
+def _live_privilege_planning_progress(db: Session, progress: dict[str, object]) -> dict[str, object]:
+    progress = dict(progress)
+    for key in ("privilege_evidence", "privilege_adjudication"):
+        details = progress.get(key)
+        if not isinstance(details, dict) or not details.get("workflow_run_id"):
+            continue
+        try:
+            workflow_id = uuid.UUID(str(details["workflow_run_id"]))
+        except ValueError:
+            continue
+        workflow = db.get(WorkflowRun, workflow_id)
+        if workflow is None:
+            continue
+        planning = {
+            field: value for field, value in (workflow.progress or {}).items()
+            if field in {"planning_completed_count", "planning_total_count", "planning_unit", "planning_complete"}
+        }
+        freshness = {}
+        if details.get("review_batch_run_id"):
+            batch_run_id = uuid.UUID(str(details["review_batch_run_id"]))
+            threshold = max(120, int(get_settings().definition_assessment_provider_batch_poll_seconds * 3))
+            cutoff = datetime.now(timezone.utc) - timedelta(seconds=threshold)
+            active = MatterDefinitionAssessmentProviderBatch.status.in_({"SUBMITTED", "RUNNING"})
+            latest, oldest, stale, unpolled = db.execute(select(
+                func.max(MatterDefinitionAssessmentProviderBatch.last_polled_at),
+                func.min(MatterDefinitionAssessmentProviderBatch.last_polled_at).filter(active),
+                func.count().filter(active & (MatterDefinitionAssessmentProviderBatch.last_polled_at < cutoff)),
+                func.count().filter(active & MatterDefinitionAssessmentProviderBatch.last_polled_at.is_(None)),
+            ).where(MatterDefinitionAssessmentProviderBatch.review_batch_run_id == batch_run_id)).one()
+            freshness = {
+                "provider_last_checked_at": latest.isoformat() if latest else None,
+                "provider_oldest_active_check_at": oldest.isoformat() if oldest else None,
+                "provider_stale_batch_count": stale,
+                "provider_batch_unpolled_count": unpolled,
+                "provider_stale_after_seconds": threshold,
+            }
+        progress[key] = {**details, **planning, **freshness}
     return progress
 
 
@@ -198,7 +266,7 @@ def _run_read(db: Session, run: ReviewProgramRun) -> ReviewProgramRunRead:
     ]
     return ReviewProgramRunRead.model_validate(run).model_copy(
         update={
-            "progress_summary": _live_privilege_evidence_progress(db, run),
+            "progress_summary": _live_privilege_planning_progress(db, _live_privilege_evidence_progress(db, run)),
             "stage_attempts": [ReviewProgramStageAttemptRead.model_validate(item) for item in attempts],
             "actions": action_reads,
             "events": [ReviewProgramEventRead.model_validate(item) for item in events],
@@ -670,7 +738,9 @@ def list_review_program_runs(
     )
     _reconcile_definition_assessment_runs(db, runs, settings=settings)
     refreshed_contracts = [
-        refresh_privilege_evidence_action_contract(db, program=program, run=run) for run in runs
+        refresh_privilege_evidence_action_contract(db, program=program, run=run)
+        or refresh_privilege_adjudication_action_contract(db, program=program, run=run)
+        for run in runs
     ]
     if any(refreshed_contracts):
         db.commit()
@@ -725,7 +795,9 @@ def read_program_run(
         program = get_review_program(db, matter_id=matter_id, program_id=program_id)
         run = get_review_program_run(db, program=program, run_id=run_id)
         _reconcile_definition_assessment_runs(db, [run], settings=settings)
-        if refresh_privilege_evidence_action_contract(db, program=program, run=run):
+        if refresh_privilege_evidence_action_contract(
+            db, program=program, run=run
+        ) or refresh_privilege_adjudication_action_contract(db, program=program, run=run):
             db.commit()
             db.refresh(run)
         return _run_read(db, run)

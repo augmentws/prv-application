@@ -9,7 +9,10 @@ import type { MatterAnalysisTaskRunRead, ReviewBatchAnalysisJobRead, ReviewBatch
 import { coreApi } from "@/lib/api-client";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn() }) }));
-vi.mock("@/lib/api-client", () => ({ coreApi: vi.fn() }));
+vi.mock("@/lib/api-client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/api-client")>()),
+  coreApi: vi.fn(),
+}));
 vi.mock("@/components/document-viewer-dialog", () => ({
   DocumentViewerSurface: ({ item, highlightedParagraphs = [] }: { item: { original_filename: string }; highlightedParagraphs?: number[] }) => <div>{item.original_filename}<span data-testid="highlighted-paragraphs">{highlightedParagraphs.join(",")}</span></div>,
 }));
@@ -209,6 +212,36 @@ afterEach(() => {
 });
 
 describe("BatchReviewWorkspace", () => {
+  it("automatically prepares search for a frozen Privilege Review population", async () => {
+    const path = "/v1/matters/matter-1/review-batches/batch-1";
+    const population = {
+      ...batch,
+      selection_type: "ALL_MATTER",
+      selection_definition: { created_by: "PRIVILEGE_REVIEW_PROGRAM" },
+    };
+    let setupRequested = false;
+    vi.mocked(coreApi).mockImplementation(async (url, init) => {
+      if (url === path) return { ...population, search_status: setupRequested ? "READY" : "NOT_CONFIGURED" } as never;
+      if (url === `${path}/search-sync` && init?.method === "POST") {
+        setupRequested = true;
+        return { ...population, search_status: "QUEUED" } as never;
+      }
+      if (url === `${path}/search`) return { total: 0, hits: [], facets: {} } as never;
+      if (url === `${path}/topic-taxonomy`) return null as never;
+      if (url === "/v1/matters/matter-1") return { id: "matter-1", name: "Matter", client_id: "client-1" } as never;
+      return [] as never;
+    });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={queryClient}><BatchReviewWorkspace matterId="matter-1" batchId="batch-1" /></QueryClientProvider>);
+
+    await waitFor(() => expect(coreApi).toHaveBeenCalledWith(`${path}/search-sync`, { method: "POST" }));
+    expect(coreApi).not.toHaveBeenCalledWith(`${path}/search`, expect.anything());
+    await waitFor(
+      () => expect(coreApi).toHaveBeenCalledWith(`${path}/search`, expect.objectContaining({ method: "POST" })),
+      { timeout: 4000 },
+    );
+  });
+
   it("saves and advances immediately when a disagreement source is selected", async () => {
     const user = userEvent.setup();
     const onSave = vi.fn().mockResolvedValue(undefined);

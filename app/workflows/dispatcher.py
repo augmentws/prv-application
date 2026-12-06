@@ -432,7 +432,7 @@ def enqueue_privilege_review_evidence(
     if not settings.dbos_enabled:
         return
     options: EnqueueOptions = {
-        "workflow_name": "privilege_review_evidence_v5",
+        "workflow_name": "privilege_review_evidence_v8",
         "queue_name": "privilege-review-evidence",
         "workflow_id": workflow_id,
         "application_name": settings.dbos_application_name,
@@ -457,7 +457,7 @@ def enqueue_privilege_review_adjudication(
     if not settings.dbos_enabled:
         return
     options: EnqueueOptions = {
-        "workflow_name": "privilege_review_adjudication_v5",
+        "workflow_name": "privilege_review_adjudication_v8",
         "queue_name": "privilege-review-adjudication",
         "workflow_id": workflow_id,
         "application_name": settings.dbos_application_name,
@@ -657,6 +657,17 @@ def enqueue_identity_domain_recommendations(db: Session, workflow_id: str, run_i
         "application_name": settings.dbos_application_name,
     }
     get_dbos_client().enqueue_in_transaction(db, options, run_id)
+
+
+def enqueue_legal_team_discovery(db: Session, workflow_id: str, run_id: str) -> None:
+    settings = get_settings()
+    if settings.dbos_enabled:
+        get_dbos_client().enqueue_in_transaction(db, {
+            "workflow_name": "matter_legal_team_discovery_v1",
+            "queue_name": "identity-domain-recommendations",
+            "workflow_id": workflow_id,
+            "application_name": settings.dbos_application_name,
+        }, run_id)
 
 
 def cancel_search_export(workflow_id: str) -> None:

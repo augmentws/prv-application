@@ -65,7 +65,7 @@ import type {
   ReviewBatchSearchRequest,
   ReviewDecisionResultRead,
 } from "@/generated/models";
-import { coreApi } from "@/lib/api-client";
+import { ApiError, coreApi } from "@/lib/api-client";
 import type { BatchDocumentReference } from "@/lib/document-references";
 import { normalizeParagraphReference, parseParagraphNumbers } from "@/lib/document-references";
 import { HAS_VALUE_FILTER_TOKEN, NO_VALUE_FILTER_TOKEN, toggleFacetFilterToken } from "@/lib/search-filters";
@@ -304,8 +304,30 @@ export function BatchReviewWorkspace({ matterId, batchId, initialDocumentId, ini
   const batch = useQuery({
     queryKey: ["review-batch", matterId, batchId],
     queryFn: () => coreApi<ReviewBatchRead>(`/v1/matters/${matterId}/review-batches/${batchId}`),
-    refetchInterval: (query) => ["QUEUED", "SYNCING"].includes(query.state.data?.searchable_coding_status ?? "") ? 1000 : false,
+    refetchInterval: (query) => {
+      const value = query.state.data;
+      return [value?.search_status, value?.searchable_coding_status].some((status) => status === "QUEUED" || status === "SYNCING") ? 1000 : false;
+    },
   });
+  const batchSearchSetup = useQuery({
+    queryKey: ["review-batch-search-setup", matterId, batchId],
+    queryFn: () => coreApi<ReviewBatchRead>(`/v1/matters/${matterId}/review-batches/${batchId}/search-sync`, { method: "POST" }),
+    enabled: batch.data?.status === "READY"
+      && batch.data.search_status === "NOT_CONFIGURED"
+      && batch.data.selection_type === "ALL_MATTER"
+      && batch.data.selection_definition?.created_by === "PRIVILEGE_REVIEW_PROGRAM",
+    retry: false,
+    refetchInterval: (query) => query.state.error instanceof ApiError && [409, 503].includes(query.state.error.status) ? 10000 : false,
+  });
+  useEffect(() => {
+    const prepared = batchSearchSetup.data;
+    if (!prepared) return;
+    queryClient.setQueryData<ReviewBatchRead>(["review-batch", matterId, batchId], (current) => (
+      current?.search_status === "NOT_CONFIGURED" ? prepared : current
+    ));
+  }, [batchSearchSetup.data, batchId, matterId, queryClient]);
+  const batchSearchError = batch.data?.search_error_message
+    || (batch.data?.search_status === "NOT_CONFIGURED" ? batchSearchSetup.error?.message : null);
   const isDisagreementBatch = batch.data?.selection_type === "COMPARISON_RESULT";
 
   useEffect(() => {
@@ -866,7 +888,7 @@ export function BatchReviewWorkspace({ matterId, batchId, initialDocumentId, ini
           ) : (
             <div className="flex min-h-0 flex-1 flex-col" role="tabpanel" aria-label="Documents">
               <div className="flex h-9 shrink-0 items-center justify-end border-b px-3 text-xs text-muted-foreground">{searchResults.data ? query.trim() && searchMode === "SEMANTIC" && minimumSimilarity === null ? `Top ${searchResults.data.total.toLocaleString()} candidates` : `${searchResults.data.total.toLocaleString()} matches` : ""}</div>
-              {batch.data?.search_status !== "READY" ? <div className="grid min-h-0 flex-1 place-items-center p-5 text-center"><div><p className="font-semibold">Preparing batch search</p><p className="mt-1 text-sm text-muted-foreground">Review search and document titles will appear when the batch projection is ready.</p>{batch.data?.search_error_message ? <p className="mt-2 text-xs text-destructive">{batch.data.search_error_message}</p> : null}</div></div>
+              {batch.data?.search_status !== "READY" ? <div className="grid min-h-0 flex-1 place-items-center p-5 text-center"><div><p className="font-semibold">{batchSearchError ? "Batch search unavailable" : "Preparing batch search"}</p><p className="mt-1 text-sm text-muted-foreground">{batch.data?.status === "READY" ? `${batch.data.document_count.toLocaleString()} documents in this batch. ` : ""}The document list will load when batch search is ready.</p>{batchSearchError ? <p role="status" className="mt-2 text-xs text-destructive">{batchSearchError}</p> : null}</div></div>
                 : searchResults.isPending ? <div className="space-y-2 p-3">{Array.from({ length: 8 }, (_, index) => <Skeleton key={index} className="h-20" />)}</div>
                   : searchResults.data?.hits.length ? <ol className="min-h-0 flex-1 overflow-y-auto">{searchResults.data.hits.map((hit, index) => {
                     const selected = hit.document_id === effectiveDocumentId;

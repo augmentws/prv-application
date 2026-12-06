@@ -97,6 +97,8 @@ def normalize_domain(value: str) -> str:
 def _read_inventory(
     analysis: MatterIdentityAnalysis,
     matter: Matter,
+    *,
+    actor_user_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
     if analysis.result_artifact_id is None:
         raise IdentityDomainRecommendationError("Identity Analysis has no result artifact")
@@ -104,7 +106,7 @@ def _read_inventory(
     copy_workflow_artifact_content(
         artifact_id=analysis.result_artifact_id,
         destination=content,
-        actor_user_id=analysis.created_by_user_id,
+        actor_user_id=actor_user_id or analysis.created_by_user_id,
         tenant_id=analysis.tenant_id,
         client_id=matter.client_id,
     )

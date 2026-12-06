@@ -316,3 +316,24 @@ def test_search_projection_only_sends_explicit_priority(
         assert "priority" not in options
     else:
         assert options["priority"] == expected_priority
+
+
+def test_new_privilege_recommendations_use_parallel_submission_workflow(monkeypatch) -> None:
+    settings = SimpleNamespace(dbos_enabled=True, dbos_application_name="test-application")
+    client = Mock()
+    db = Mock()
+    monkeypatch.setattr(dispatcher, "get_settings", lambda: settings)
+    monkeypatch.setattr(dispatcher, "get_dbos_client", lambda: client)
+    dispatcher.enqueue_privilege_review_adjudication(
+        db, "recommendations:run", review_batch_run_id="run", actor_user_id="actor",
+    )
+    client.enqueue_in_transaction.assert_called_once_with(
+        db,
+        {
+            "workflow_name": "privilege_review_adjudication_v8",
+            "queue_name": "privilege-review-adjudication",
+            "workflow_id": "recommendations:run",
+            "application_name": "test-application",
+        },
+        "run", "actor",
+    )
