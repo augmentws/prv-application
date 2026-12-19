@@ -1622,6 +1622,16 @@ describe("ReviewProgramsSection", () => {
           preview_hash: "b".repeat(64),
           decision_context: {
             matter_definition_id: "definition-2",
+            evidence_criteria: [{
+              criterion_key: "trade_error",
+              display_label: "Trade errors",
+              elements: [{
+                element_key: "covered_entity",
+                label: "Covered entity",
+                kind: "REQUIREMENT",
+                guidance_quote: "Include trade errors involving an Enron entity.",
+              }],
+            }],
             assessment: {
               id: "assessment-2",
               status: "COMPLETED",
@@ -1651,6 +1661,8 @@ describe("ReviewProgramsSection", () => {
       "href",
       "/app/clients/client-1/matters/matter-1/definition?guidance=definition-2&assessment=assessment-2",
     );
+    await userEvent.click(screen.getByText("Evidence elements in this guidance"));
+    expect(screen.getByText("Include trade errors involving an Enron entity.")).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "Continue to Q&A task setup" }));
 
     await waitFor(() => expect(coreApi).toHaveBeenCalledWith(

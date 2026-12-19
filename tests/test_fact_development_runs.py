@@ -3,7 +3,7 @@ import uuid
 from datetime import datetime, timezone
 
 import pytest
-from conftest import TestingSessionLocal
+from conftest import TestingSessionLocal, call_mcp_tool
 from fastapi.testclient import TestClient
 from pydantic_ai.models.test import TestModel
 from sqlalchemy import select
@@ -744,7 +744,8 @@ def test_cancel_while_freezing_publishes_no_manifest(
         assert (run_row.status, run_row.analysis_input_manifest_id) == ("CANCELED", None)
 
 
-def test_fact_runs_require_the_run_permission(client: TestClient, run_ctx: dict) -> None:
+def test_fact_runs_require_the_run_permission(mcp_client: TestClient, run_ctx: dict) -> None:
+    client = mcp_client
     ctx = run_ctx
     roles = {
         role["key"]: role
@@ -777,10 +778,21 @@ def test_fact_runs_require_the_run_permission(client: TestClient, run_ctx: dict)
     reviewer = user_with_role("fact-run-reviewer@example.com", "REVIEWER")
     assert client.post(runs_url, headers=auth(reviewer), json=payload).status_code == 403
     assert client.get(runs_url, headers=auth(reviewer)).status_code == 403
+    args = {key: ctx[key] for key in ("matter_id", "task_id", "batch_id")}
+    denied = call_mcp_tool(client, reviewer, "start_analysis_task_run", **args, idempotency_key="permission-run")
+    assert denied["isError"] and "Permission required: analysis_task.run" in denied["content"][0]["text"]
     operator = user_with_role("fact-run-operator@example.com", "ANALYSIS_OPERATOR")
-    launched = client.post(runs_url, headers=auth(operator), json=payload)
-    assert launched.status_code == 202, launched.text
+    launched = call_mcp_tool(client, operator, "start_analysis_task_run", **args, idempotency_key="permission-run")
+    receipt = launched["structuredContent"]
+    assert (receipt["task_type"], receipt["scope_id"], receipt["status"]) == (
+        "FACT_DEVELOPMENT", ctx["batch_id"], "QUEUED"
+    )
+    assert call_mcp_tool(
+        client, operator, "start_analysis_task_run", **args, idempotency_key="permission-run"
+    )["structuredContent"] == receipt
+    runs = client.get(runs_url, headers=auth(operator)).json()
+    assert [run["id"] for run in runs] == [receipt["run_id"]]
     assert client.post(
-        f"/v1/jobs/FACT_DEVELOPMENT_ANALYSIS_TASK/{launched.json()['id']}/cancel",
+        f"/v1/jobs/FACT_DEVELOPMENT_ANALYSIS_TASK/{receipt['run_id']}/cancel",
         headers=auth(reviewer),
     ).status_code == 403

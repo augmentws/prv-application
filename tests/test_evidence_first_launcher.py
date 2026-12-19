@@ -161,6 +161,16 @@ def test_frozen_evidence_stage_model_pins_privilege_extraction_override() -> Non
     ) == "openai:gpt-6-luna"
 
 
+def test_element_tagging_pins_a_distinct_prompt_and_schema_with_the_same_model() -> None:
+    version = _prepared_launch().skill_version
+    plain = _analysis_role_binding(version, resolved_model="openai:gpt-6-luna")
+    tagged = _analysis_role_binding(version, resolved_model="openai:gpt-6-luna", element_tagging=True)
+    assert plain.model_key == tagged.model_key == "openai:gpt-6-luna"
+    assert plain.prompt_hash != tagged.prompt_hash
+    assert plain.application_schema_hash != tagged.application_schema_hash
+    assert plain.provider_schema_hash != tagged.provider_schema_hash
+
+
 def test_document_plan_retains_native_artifact_hash_not_rendered_text_hash() -> None:
     prepared = _prepared_launch()
     value = prepared.documents[0]

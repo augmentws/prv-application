@@ -17,7 +17,7 @@ from app.analysis_task_promotions import (
     queue_analysis_task_promotion,
     queue_human_batch_promotion,
 )
-from app.analysis_tasks import MatterAnalysisTaskConflict
+from app.analysis_tasks import MatterAnalysisTaskConflict, review_decision_result_query
 from app.artifact_gateway import read_artifact_bytes
 from app.audit import record_audit
 from app.authorization import ResourceRef, can, user_can
@@ -32,6 +32,11 @@ from app.config import Settings, get_settings
 from app.database import get_db
 from app.dependencies import Principal, get_principal
 from app.document_metadata import event_value
+from app.family_coding_consistency import (
+    FamilyCodingConsistencyPreview,
+    FamilyCodingPreviewRequest,
+    preview_family_coding,
+)
 from app.job_archives import job_not_archived
 from app.job_executions import (
     ANALYSIS_TASK_BATCH_RUN_JOB_TYPE,
@@ -88,6 +93,18 @@ from app.models import (
     SearchProjectionOperation,
     SkillRun,
     User,
+)
+from app.review_batch_access import (
+    can_manage_batch_assignment as _can_manage_batch_assignment,
+)
+from app.review_batch_access import (
+    get_scoped_review_batch as _batch,
+)
+from app.review_batch_access import (
+    require_batch_assignment as _require_batch_assignment,
+)
+from app.review_batch_access import (
+    require_review_batch_matter as _matter,
 )
 from app.review_batch_comparisons import (
     build_coding_comparison,
@@ -262,58 +279,6 @@ def _synchronize_review_batch_executions(
             logger.warning("Could not reconcile review batch %s", batch.id, exc_info=True)
     if changed:
         db.commit()
-
-
-def _matter(
-    db: Session,
-    matter_id: uuid.UUID,
-    principal: Principal,
-    permission_key: str = "batch.view",
-) -> Matter:
-    matter = db.get(Matter, matter_id)
-    if matter is None:
-        raise HTTPException(status_code=404, detail="Matter not found")
-    if not can(db, principal, permission_key, ResourceRef.matter(matter.id)):
-        raise HTTPException(status_code=403, detail=f"Permission required: {permission_key}")
-    return matter
-
-
-def _batch(db: Session, matter_id: uuid.UUID, batch_id: uuid.UUID) -> ReviewBatch:
-    batch = db.scalar(select(ReviewBatch).where(ReviewBatch.id == batch_id, ReviewBatch.matter_id == matter_id))
-    if batch is None:
-        raise HTTPException(status_code=404, detail="Review batch not found")
-    return batch
-
-
-def _can_manage_batch_assignment(db: Session, principal: Principal, matter_id: uuid.UUID) -> bool:
-    resource = ResourceRef.matter(matter_id)
-    return any(
-        can(db, principal, permission_key, resource)
-        for permission_key in (
-            "batch.assign",
-            "batch.configure",
-            "batch.run_analysis",
-            "batch.publish_coding",
-            "batch.publish_analysis",
-        )
-    )
-
-
-def _require_batch_assignment(
-    db: Session,
-    principal: Principal,
-    batch: ReviewBatch,
-) -> None:
-    """Restrict ordinary reviewers to unassigned or personally assigned work.
-
-    Users who can assign batches retain administrative visibility over every
-    batch in the matter.
-    """
-
-    if _can_manage_batch_assignment(db, principal, batch.matter_id):
-        return
-    if batch.assigned_user_id not in {None, principal.user.id}:
-        raise HTTPException(status_code=403, detail="This review batch is assigned to another user")
 
 
 def _coding_groups(db: Session, batch_id: uuid.UUID) -> list[ReviewBatchCodingGroupRead]:
@@ -709,6 +674,20 @@ def create_review_batch(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> ReviewBatchRead:
+    return create_review_batch_from_selection(
+        matter_id=matter_id, payload=payload, principal=principal, db=db, settings=settings
+    )
+
+
+def create_review_batch_from_selection(
+    *,
+    matter_id: uuid.UUID,
+    payload: ReviewBatchCreate,
+    principal: Principal,
+    db: Session,
+    settings: Settings,
+    batch_id: uuid.UUID | None = None,
+) -> ReviewBatchRead:
     matter = _matter(db, matter_id, principal, "batch.create")
     _validate_user(db, matter, payload.assigned_user_id)
     if payload.source_batch_id:
@@ -794,7 +773,7 @@ def create_review_batch(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="The assessment does not have a persisted retrieval candidate pool",
             )
-    batch_id = uuid.uuid4()
+    batch_id = batch_id or uuid.uuid4()
     seed = payload.random_seed or (str(batch_id) if payload.selection_type.startswith("RANDOM") else None)
     selection = {"type": payload.selection_type}
     if payload.document_ids is not None:
@@ -1561,6 +1540,22 @@ def search_review_batch(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> MatterSearchResponse:
+    return execute_authorized_review_batch_search(
+        matter_id, batch_id, payload, principal=principal, db=db, settings=settings, topic_keys=topic_key
+    )
+
+
+def execute_authorized_review_batch_search(
+    matter_id: uuid.UUID,
+    batch_id: uuid.UUID,
+    payload: ReviewBatchSearchRequest,
+    *,
+    principal: Principal,
+    db: Session,
+    settings: Settings,
+    topic_keys: list[str] | None = None,
+    source_paths: tuple[str, ...] | None = None,
+) -> MatterSearchResponse:
     matter = _matter(db, matter_id, principal, "batch.review")
     batch = _batch(db, matter_id, batch_id)
     _require_batch_assignment(db, principal, batch)
@@ -1569,7 +1564,7 @@ def search_review_batch(
         db,
         batch,
         payload,
-        topic_keys=topic_key,
+        topic_keys=topic_keys or [],
     )
     return execute_matter_search(
         matter,
@@ -1577,6 +1572,7 @@ def search_review_batch(
         db=db,
         settings=settings,
         required_filters=required_filters,
+        source_paths=source_paths,
     )
 
 
@@ -2453,6 +2449,20 @@ def start_review_batch_analysis_run(
     principal: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> ReviewBatchRun:
+    return launch_review_batch_analysis_run(
+        matter_id=matter_id, batch_id=batch_id, payload=payload, principal=principal, db=db
+    )
+
+
+def launch_review_batch_analysis_run(
+    *,
+    matter_id: uuid.UUID,
+    batch_id: uuid.UUID,
+    payload: ReviewBatchAnalysisRunCreate,
+    principal: Principal,
+    db: Session,
+    idempotency_key: str | None = None,
+) -> ReviewBatchRun:
     matter = _matter(db, matter_id, principal, "batch.run_analysis")
     batch = _batch(db, matter_id, batch_id)
     _require_batch_assignment(db, principal, batch)
@@ -2512,6 +2522,7 @@ def start_review_batch_analysis_run(
             task_version=task_version,
             initiated_by_user_id=principal.user.id,
             execution_profile=execution_profile,
+            idempotency_key=idempotency_key,
         )
     except MatterAnalysisTaskConflict as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -2752,12 +2763,7 @@ def get_review_batch_document_decision_result(
     batch = _batch(db, matter_id, batch_id)
     _require_batch_assignment(db, principal, batch)
     run = _run(db, batch.id, run_id)
-    result = db.scalar(
-        select(ReviewDecisionResult).where(
-            ReviewDecisionResult.review_batch_run_id == run.id,
-            ReviewDecisionResult.matter_document_id == document_id,
-        )
-    )
+    result = db.scalar(review_decision_result_query(run.id, document_id))
     if result is None:
         raise HTTPException(status_code=404, detail="Decision Result not found")
     return result
@@ -2884,6 +2890,26 @@ def get_review_batch_run_progress(
         completed_count=completed,
         skipped_count=skipped,
         failed_count=failed,
+    )
+
+
+@router.get("/{batch_id}/reviewer-coding/family-consistency", response_model=FamilyCodingConsistencyPreview)
+def preview_family_coding_consistency(
+    matter_id: uuid.UUID,
+    batch_id: uuid.UUID,
+    metadata_definition_id: uuid.UUID,
+    reviewer_revision: int | None = Query(default=None, ge=0),
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> FamilyCodingConsistencyPreview:
+    return preview_family_coding(
+        principal,
+        FamilyCodingPreviewRequest(
+            matter_id=matter_id,
+            batch_id=batch_id,
+            metadata_definition_id=metadata_definition_id,
+            reviewer_revision=reviewer_revision,
+        ),
     )
 
 

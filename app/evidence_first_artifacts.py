@@ -29,7 +29,7 @@ from artifact_service.workflow_artifact_types import ArtifactType
 ANALYSIS_EVALUATION_PLAN_VERSION = "analysis-evaluation-plan-v1"
 ANALYSIS_EVALUATION_PLAN_SCHEMA_VERSION = 1
 ANALYSIS_OBSERVATION_FRAGMENT_SCHEMA_VERSION = 2
-ANALYSIS_OBSERVATIONS_SCHEMA_VERSION = 1
+ANALYSIS_OBSERVATIONS_SCHEMA_VERSION = 2
 ANALYSIS_OBSERVATION_FRAGMENT_VERSION = "analysis-observation-fragment-v1"
 ANALYSIS_OBSERVATIONS_VERSION = "analysis-observations-v1"
 
@@ -553,6 +553,7 @@ def validate_observation_fragment(
                 source_hash=observation_source_hash,
                 source_unit_id=result.unit_id,
                 criterion_key=observation.criterion_key,
+                element_key=observation.element_key,
                 signal_type=observation.signal_type,
                 fact=observation.fact,
                 citation_ids=observation.citation_ids,
@@ -951,13 +952,16 @@ def merge_family_observation_results(
                 f"{document_prefix}{citation_id}"
                 for citation_id in observation.citation_ids
             )
+            element = {"element_key": observation.element_key} if observation.element_key is not None else {}
             merged_observations.append(
                 {
+                    **element,
                     "version": AGGREGATED_EVIDENCE_OBSERVATION_VERSION,
                     "observation_id": content_hash(
                         {
                             "version": AGGREGATED_EVIDENCE_OBSERVATION_VERSION,
                             "source_hash": source_content_hash,
+                            **element,
                             "matter_document_id": str(plan.matter_document_id),
                             "criterion_key": observation.criterion_key,
                             "signal_type": observation.signal_type,
@@ -1098,7 +1102,7 @@ def scope_family_observation_results(
     )
 
 
-_OBSERVATIONS_SCHEMA = pa.schema(
+_OBSERVATIONS_SCHEMA_V1 = pa.schema(
     [
         pa.field("plan_hash", pa.string(), nullable=False),
         pa.field("source_content_hash", pa.string(), nullable=False),
@@ -1112,12 +1116,24 @@ _OBSERVATIONS_SCHEMA = pa.schema(
 )
 
 
+_OBSERVATIONS_SCHEMA = _OBSERVATIONS_SCHEMA_V1.append(pa.field("element_key", pa.string()))
+
+
+def compacted_observations_schema_version(result: CompactedEvidenceObservations) -> int:
+    # Preserve the physical schema and derivation key on retries of old and untagged evidence.
+    if any(value.element_key is not None for value in result.observations):
+        return ANALYSIS_OBSERVATIONS_SCHEMA_VERSION
+    return 1
+
+
 def compacted_observations_bytes(result: CompactedEvidenceObservations) -> bytes:
     manifest = result.model_dump(mode="json", exclude={"observations"})
-    schema = _OBSERVATIONS_SCHEMA.with_metadata(
+    version = compacted_observations_schema_version(result)
+    fields = _OBSERVATIONS_SCHEMA if version == ANALYSIS_OBSERVATIONS_SCHEMA_VERSION else _OBSERVATIONS_SCHEMA_V1
+    schema = fields.with_metadata(
         {
             b"artifact_type": b"ANALYSIS_OBSERVATIONS",
-            b"schema_version": str(ANALYSIS_OBSERVATIONS_SCHEMA_VERSION).encode(),
+            b"schema_version": str(version).encode(),
             b"manifest_json": json.dumps(
                 manifest,
                 ensure_ascii=False,
@@ -1136,6 +1152,7 @@ def compacted_observations_bytes(result: CompactedEvidenceObservations) -> bytes
             "fact": observation.fact,
             "citation_ids_json": json.dumps(list(observation.citation_ids), separators=(",", ":")),
             "source_unit_ids_json": json.dumps(list(observation.source_unit_ids), separators=(",", ":")),
+            **({"element_key": observation.element_key} if version == ANALYSIS_OBSERVATIONS_SCHEMA_VERSION else {}),
         }
         for observation in result.observations
     ]
@@ -1152,10 +1169,13 @@ def load_compacted_observations_bytes(content: bytes) -> CompactedEvidenceObserv
     metadata = table.schema.metadata or {}
     if metadata.get(b"artifact_type") != b"ANALYSIS_OBSERVATIONS":
         raise ValueError("Parquet artifact is not a compacted observation set")
-    expected_version = str(ANALYSIS_OBSERVATIONS_SCHEMA_VERSION).encode()
-    if metadata.get(b"schema_version") != expected_version:
+    expected_schema = {
+        b"1": _OBSERVATIONS_SCHEMA_V1,
+        str(ANALYSIS_OBSERVATIONS_SCHEMA_VERSION).encode(): _OBSERVATIONS_SCHEMA,
+    }.get(metadata.get(b"schema_version"))
+    if expected_schema is None:
         raise ValueError("Compacted observation schema version is unsupported")
-    if table.schema.remove_metadata() != _OBSERVATIONS_SCHEMA:
+    if table.schema.remove_metadata() != expected_schema:
         raise ValueError("Compacted observation Parquet schema is invalid")
     raw_manifest = metadata.get(b"manifest_json")
     if raw_manifest is None:
@@ -1168,6 +1188,7 @@ def load_compacted_observations_bytes(content: bytes) -> CompactedEvidenceObserv
         {
             "observation_id": row["observation_id"],
             "criterion_key": row["criterion_key"],
+            "element_key": row.get("element_key"),
             "signal_type": row["signal_type"],
             "fact": row["fact"],
             "citation_ids": json.loads(row["citation_ids_json"]),
@@ -1182,7 +1203,7 @@ def compacted_observations_derivation_key(result: CompactedEvidenceObservations)
     return content_hash(
         {
             "artifact_type": "ANALYSIS_OBSERVATIONS",
-            "schema_version": ANALYSIS_OBSERVATIONS_SCHEMA_VERSION,
+            "schema_version": compacted_observations_schema_version(result),
             "plan_hash": result.plan_hash,
             "selected_attempts": [value.model_dump(mode="json") for value in result.selected_attempts],
         }
@@ -1253,7 +1274,7 @@ def store_compacted_observations_artifact(
         artifact_type=ArtifactType.ANALYSIS_OBSERVATIONS,
         core_scope_kind="MATTER",
         core_scope_id=plan.matter_id,
-        schema_version=ANALYSIS_OBSERVATIONS_SCHEMA_VERSION,
+        schema_version=compacted_observations_schema_version(result),
         derivation_key=compacted_observations_derivation_key(result),
         content_hash=sha256(content).hexdigest(),
         byte_length=len(content),

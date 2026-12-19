@@ -1,6 +1,6 @@
 import uuid
 
-from conftest import TestingSessionLocal
+from conftest import TestingSessionLocal, call_mcp_tool
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -285,7 +285,7 @@ def test_analysis_task_row_uses_code_owned_workflow_key(
 
 
 def test_classification_analysis_task_pins_model_and_queues_artifact_backed_run(
-    client: TestClient,
+    mcp_client: TestClient,
     root_token: str,
     root_admin,
     db: Session,
@@ -299,6 +299,7 @@ def test_classification_analysis_task_pins_model_and_queues_artifact_backed_run(
     from test_classification_scoring import approved_version_fixture
     from test_classification_training_jobs import create_completed_embedding_job
 
+    client = mcp_client
     matter, model, _snapshot, version_id, _ = approved_version_fixture(
         client,
         root_token,
@@ -525,18 +526,30 @@ def test_classification_analysis_task_pins_model_and_queues_artifact_backed_run(
     assert batch_response.status_code == 202, batch_response.text
     batch = batch_response.json()
     assert batch["status"] == "READY"
-    batch_run_response = client.post(
-        f"/v1/matters/{matter['id']}/analysis-tasks/{task['id']}/runs",
-        headers=auth(root_token),
-        json={
-            "scope_type": "REVIEW_BATCH",
-            "scope_id": batch["id"],
-            "embedding_job_id": str(embedding_job_id),
-            "idempotency_key": "batch-classification-run",
-        },
+    launch_args = {
+        "matter_id": matter["id"],
+        "task_id": task["id"],
+        "batch_id": batch["id"],
+        "embedding_job_id": str(embedding_job_id),
+        "idempotency_key": "batch-classification-run",
+    }
+    launched_batch = call_mcp_tool(client, root_token, "start_analysis_task_run", **launch_args)["structuredContent"]
+    assert launched_batch["status"] == "QUEUED"
+    assert launched_batch["task_type"] == "CLASSIFICATION"
+    assert launched_batch["task_version_id"] == task["version"]["id"]
+    assert call_mcp_tool(client, root_token, "start_analysis_task_run", **launch_args)["structuredContent"] == (
+        launched_batch
     )
-    assert batch_run_response.status_code == 202, batch_run_response.text
-    batch_run = batch_run_response.json()
+    listed = client.get(f"/v1/matters/{matter['id']}/analysis-tasks/{task['id']}/runs", headers=auth(root_token))
+    assert listed.status_code == 200, listed.text
+    batch_run = next(item for item in listed.json() if item["id"] == launched_batch["run_id"])
+    mcp_runs = call_mcp_tool(
+        client, root_token, "list_analysis_task_runs", matter_id=matter["id"], task_id=task["id"]
+    )["structuredContent"]
+    assert mcp_runs["task_type"] == "CLASSIFICATION"
+    assert {item["run_id"]: item["scope_id"] for item in mcp_runs["runs"]} == {
+        run["id"]: matter["id"], batch_run["id"]: batch["id"]
+    }
 
     listed_batch_runs = client.get(
         f"/v1/matters/{matter['id']}/review-batches/{batch['id']}/analysis-runs",

@@ -95,6 +95,7 @@ def _unit_result(
     unit_ordinal: int,
     *,
     attempt: int,
+    element_key: str | None = None,
     status: str = "COMPLETED",
     retryable: bool = False,
 ) -> EvidenceExtractionUnitResult:
@@ -110,12 +111,14 @@ def _unit_result(
                     source_hash=plan.source_content_hash,
                     source_unit_id=unit.unit_id,
                     criterion_key="draft_contracts_and_documents",
+                    element_key=element_key,
                     signal_type="SUPPORT",
                     fact=fact,
                     citation_ids=citation_ids,
                 ),
                 source_unit_id=unit.unit_id,
                 criterion_key="draft_contracts_and_documents",
+                element_key=element_key,
                 signal_type="SUPPORT",
                 fact=fact,
                 citation_ids=citation_ids,
@@ -232,7 +235,10 @@ def test_family_observations_scope_adjudication_to_one_document() -> None:
     )
     second_compacted = compact_observation_results(
         second,
-        [_unit_result(second, ordinal, attempt=1) for ordinal in range(1, len(second.extraction_units) + 1)],
+        [
+            _unit_result(second, ordinal, attempt=1, element_key="legal_purpose")
+            for ordinal in range(1, len(second.extraction_units) + 1)
+        ],
     )
     family_plan, family_observations = merge_family_observation_results(
         [(first, first_compacted), (second, second_compacted)]
@@ -246,6 +252,7 @@ def test_family_observations_scope_adjudication_to_one_document() -> None:
 
     prefix = f"document:{second.matter_document_id}:"
     assert scoped.evidence_complete is True
+    assert {obs.element_key for obs in scoped.observations} == {"legal_purpose"}
     assert len(scoped.selected_attempts) == len(second.extraction_units)
     assert len(scoped.observations) == len(second_compacted.observations)
     assert all(

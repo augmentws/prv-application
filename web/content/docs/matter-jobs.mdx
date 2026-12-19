@@ -165,17 +165,25 @@ Batch- and whole-matter scopes use the same job-result view. A whole-matter clas
 
 ## Run question answering
 
-Question-answering Analysis Tasks run against a ready review batch from the batch review workspace. Every accepted run appears on the **Question answering** page of the matter's **Jobs**, whether it uses the Jev provider or OpenAI Decisions.
+Start question answering against a ready review batch from the batch review workspace. An MCP client can also start whole-matter question answering when the task version allows it. Every accepted run appears on the **Question answering** page of the matter's **Jobs**, whether it uses the Jev provider or OpenAI Decisions.
 
-Each row shows the pinned task version, review batch, provider and model, durable status, attempt, and document progress. Select **Open batch** to inspect the run's document-level answers and evidence. Results remain isolated batch output until a matter administrator explicitly publishes the configured destination fields.
+Each row shows the pinned task version, scope, provider and model, status, attempt, and document progress. For a batch run, select **Open batch** to inspect document answers and evidence. For a whole-matter run, select **Open task** to return to Analysis Tasks. A matter administrator can publish configured destination fields from batch results.
 
-Question answering currently uses review-batch scope. The Jobs view is for monitoring, canceling an active run, locating output, and inspecting document failures; starting a run still happens from the review batch after the task version is published. Select the batch name to open that batch. When a run finishes with document failures, select its **Completed with errors** status to open the failure dialog. The dialog shows each failed document, its stable failure code, the retained human-readable reason, the execution attempt, and whether the failure is safe to retry; the Jobs row does not repeat that diagnostic text.
+Use the Jobs view to monitor or cancel a run or inspect document failures. When a run finishes with document failures, select its **Completed with errors** status to see each failed document, its failure code and reason, its execution attempt, and whether it can be retried.
 
 Retry either selected retryable documents or every retryable failure. A retry creates a new durable execution attempt for the same logical run and frozen batch, and schedules only the chosen failed documents. Previously successful documents and their isolated results are not evaluated again. Non-retryable failures remain visible for correction or investigation. Historical runs created before per-document diagnostics were added identify the affected documents but may report that their original reason is unavailable. Those unknown legacy failures are retryable because the isolated analysis workflow can safely rerun them without changing successful document results.
 
 The active run can also be canceled from the batch Analysis panel. Cancellation stops the durable parent workflow and its document child workflows, preserves completed and failed results, and marks documents that had not finished as skipped.
 
 OpenAI Decisions tasks require `OPENAI_API_KEY` in the API and worker environment. The API checks this before creating the batch run so a missing provider credential cannot fan out into one failure per document.
+
+## Start an Analysis Task from MCP
+
+When your administrator enables Core's MCP endpoint, use `list_analysis_tasks` to find a task and `start_analysis_task_run` to queue it. The task must be active and have a runnable version. Supply the matter and task IDs, a unique idempotency key, and a batch ID for a ready review batch. Omit the batch ID for whole-matter scope when the task allows it. Classification also requires a compatible completed embedding job.
+
+You need access to view the task and permission to run it. Review-batch question answering uses the batch launch permission. Batch-scoped launches also require access to view the selected batch. Fact development uses matter metadata and can add or update facts.
+
+Save the returned run ID and pass it to `list_analysis_task_runs` to check progress. A queued run is waiting for a worker. If you retry the launch request, reuse its key to get the same run ID.
 
 ## Export search results
 

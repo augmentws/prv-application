@@ -26,8 +26,17 @@ from app.models import (
     MatterDefinition,
     MatterDefinitionRevision,
     MetadataDefinition,
+    ReviewDecisionResult,
     utcnow,
 )
+
+
+def review_decision_result_query(run_id: uuid.UUID, document_id: uuid.UUID):
+    return select(ReviewDecisionResult).where(
+        ReviewDecisionResult.review_batch_run_id == run_id,
+        ReviewDecisionResult.matter_document_id == document_id,
+    )
+
 
 TASK_WORKFLOW_KEYS: dict[str, str] = {
     "QUESTION_ANSWERING": "question_answering_v1",

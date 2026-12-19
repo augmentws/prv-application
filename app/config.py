@@ -14,6 +14,11 @@ class Settings(BaseSettings):
 
     app_name: str = "Priv-View Core"
     app_env: AppEnvironment = "production"
+    mcp_enabled: bool = False
+    mcp_allowed_hosts: list[str] = Field(
+        default_factory=lambda: ["localhost", "localhost:*", "127.0.0.1", "127.0.0.1:*", "[::1]", "[::1]:*"]
+    )
+    mcp_allowed_origins: list[str] = Field(default_factory=list)
     postgres_host: str = "localhost"
     postgres_port: int = Field(default=5432, ge=1, le=65535)
     postgres_user: str = Field(default="postgres", min_length=1)

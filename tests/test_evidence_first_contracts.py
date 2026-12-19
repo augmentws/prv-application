@@ -100,6 +100,63 @@ def test_retrieval_plan_freezes_the_same_criterion_keys_used_for_extraction() ->
     assert catalog.criterion_keys() == {"attorney_client_privilege", UNMAPPED_CRITERION_KEY}
 
 
+def test_catalog_uses_only_verified_guidance_for_matter_specific_element_keys() -> None:
+    element = {
+        "element_key": "legal_purpose",
+        "label": "Legal purpose",
+        "kind": "REQUIREMENT",
+        "guidance_quote": "The purpose must be seeking legal advice.",
+    }
+    plan = {"criteria": [{
+        "criterion_key": "acp",
+        "criterion_label": "Attorney-client privilege",
+        "elements": [element, {**element, "element_key": "invented", "guidance_quote": "The rule has changed."}],
+    }]}
+    legacy = criterion_catalog_from_retrieval_plan(plan)
+    catalog = criterion_catalog_from_retrieval_plan(plan, review_guidance="The purpose must be\nseeking legal advice.")
+
+    assert legacy.version == "criterion-catalog-v1"
+    assert "elements" not in legacy.criteria[0].model_dump(mode="json")
+    assert catalog.version == "criterion-catalog-v2"
+    assert catalog.criteria[0].element_keys() == {"legal_purpose"}
+    assert catalog.catalog_hash != legacy.catalog_hash
+
+
+def test_tagged_extraction_retains_cited_fact_for_a_wrong_criterion_element() -> None:
+    catalog = freeze_criterion_catalog([
+        {"criterion_key": "acp", "display_label": "Attorney-client privilege", "elements": [{
+            "element_key": "legal_purpose", "label": "Legal purpose",
+            "kind": "REQUIREMENT", "guidance_quote": "Seek or provide legal advice.",
+        }]},
+        {"criterion_key": "wp", "display_label": "Work product", "elements": [{
+            "element_key": "litigation", "label": "Litigation",
+            "kind": "REQUIREMENT", "guidance_quote": "Anticipated litigation.",
+        }]},
+    ])
+    base = {
+        "criterion_key": "acp", "signal_type": "SUPPORT", "fact": "The employee sought advice.",
+        **_citations("¶1"),
+    }
+    capture = ExtractionNormalizationCapture(
+        catalog=catalog, allowed_paragraph_ids={"¶1"}, source_hash="a" * 64, source_unit_id="unit",
+    )
+    result = capture({"observations": [
+        {**base, "element_key": "legal_purpose"},
+        {**base, "element_key": "litigation"},
+    ]})
+
+    assert [row["element_key"] for row in result["observations"]] == ["legal_purpose", None]
+    assert capture.result is not None
+    assert capture.result.dropped_item_count == 0
+    assert [adjustment.code for adjustment in capture.result.adjustments] == ["UNKNOWN_ELEMENT_KEY"]
+    assert len(aggregate_observations(capture.result.observations, source_hash="a" * 64)) == 2
+    application, provider = extraction_output_schemas(catalog=catalog, paragraph_ids=["¶1"], provider="openai")
+    for schema in (application, provider):
+        candidate = schema["$defs"]["ElementTaggedEvidenceObservationCandidate"]
+        assert "element_key" in candidate["required"]
+        assert {"type": "null"} in candidate["properties"]["element_key"]["anyOf"]
+
+
 def test_item_aware_normalization_retains_valid_sibling_and_drops_extra_citation_slot() -> None:
     result = normalize_extraction_output(
         {

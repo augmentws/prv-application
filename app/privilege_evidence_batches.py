@@ -389,10 +389,14 @@ def _extractor(db: Session, prepared, workflow_run_id: uuid.UUID) -> tuple[Any, 
 
 def _structured_request(prepared, extractor: ManagedEvidenceUnitExtractor, plan, unit, *, run_id: str):
     model_call = extractor.prepare_model_call(plan, unit)
+    additional = (
+        (InstructionLayer("analysis_stage", extractor.element_instructions),) if extractor.element_instructions else ()
+    )
     return StructuredModelRequest(
         instruction_layers=(
             InstructionLayer("platform_security", PLATFORM_SKILL_INSTRUCTIONS),
             InstructionLayer("managed_skill", prepared.skill_version.instructions),
+            *additional,
         ),
         stable_context=model_call.stable_context,
         dynamic_input=model_call.dynamic_input,

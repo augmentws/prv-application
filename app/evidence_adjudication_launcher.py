@@ -209,7 +209,7 @@ def prepare_adjudication_shadow_launch(
     retrieval_plan = assessment.configuration_snapshot.get("retrieval_plan")
     if not isinstance(retrieval_plan, dict):
         raise TypeError("Assessment does not contain a frozen retrieval plan")
-    catalog = criterion_catalog_from_retrieval_plan(retrieval_plan)
+    catalog = criterion_catalog_from_retrieval_plan(retrieval_plan, review_guidance=revision.content_markdown)
     if hashlib.sha256(revision.content_markdown.encode()).hexdigest() != assessment.definition_content_hash:
         raise ValueError("Assessment Review Guidance hash no longer matches its frozen revision")
 

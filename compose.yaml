@@ -176,6 +176,9 @@ services:
       JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
       JWT_ISSUER: priv-view-core
       JWT_AUDIENCE: priv-view-api
+      MCP_ENABLED: ${MCP_ENABLED:-false}
+      MCP_ALLOWED_HOSTS: '${MCP_ALLOWED_HOSTS:-["localhost","localhost:*","127.0.0.1","127.0.0.1:*","[::1]","[::1]:*"]}'
+      MCP_ALLOWED_ORIGINS: '${MCP_ALLOWED_ORIGINS:-[]}'
       ARTIFACT_MODE: remote
       ARTIFACT_BASE_URL: http://artifact-api:8001
       ARTIFACT_DELEGATION_SECRET: ${ARTIFACT_DELEGATION_SECRET:?set ARTIFACT_DELEGATION_SECRET in .env}

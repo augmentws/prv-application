@@ -91,6 +91,7 @@ from app.config import get_settings
 from app.document_metadata import event_value
 from app.embeddings.configuration import canonical_hash
 from app.evidence_adjudication_launcher import freeze_privilege_adjudication_configuration
+from app.evidence_first_contracts import criterion_catalog_from_retrieval_plan
 from app.job_executions import (
     ANALYSIS_TASK_BATCH_RUN_JOB_TYPE,
     CLASSIFICATION_SCORING_RUN_JOB_TYPE,
@@ -1005,6 +1006,23 @@ def _definition_stage_context(
             "dismissed": sum(question.status == "DISMISSED" for question in questions),
         },
     }
+    retrieval_plan = assessment.configuration_snapshot.get("retrieval_plan")
+    if (
+        run.current_stage == "DEFINITION_ACCEPTANCE"
+        and assessed_revision is not None
+        and definition is not None
+        and definition.published_revision == assessed_revision.revision
+        and isinstance(retrieval_plan, dict)
+        and any(item.get("elements") for item in retrieval_plan.get("criteria", []) if isinstance(item, dict))
+    ):
+        catalog = criterion_catalog_from_retrieval_plan(
+            retrieval_plan, review_guidance=assessed_revision.content_markdown
+        )
+        context["evidence_criteria"] = [
+            criterion.model_dump(mode="json", include={"criterion_key", "display_label", "elements"})
+            for criterion in catalog.criteria
+            if criterion.elements
+        ]
     return context
 
 
@@ -2478,6 +2496,10 @@ def start_privilege_evidence_extraction(
         )
     assessment_configuration = deepcopy(source_assessment.configuration_snapshot)
     assessment_configuration.pop("evidence_first_orchestration", None)
+    if revision.id != source_revision.id:
+        # The assessment never proposed elements for this final, unassessed revision.
+        for criterion in (assessment_configuration.get("retrieval_plan") or {}).get("criteria", []):
+            criterion.pop("elements", None)
     assessment_configuration.update(
         {
             "assessment_execution_mode": PRIVILEGE_FAMILY_EVIDENCE_MODE,

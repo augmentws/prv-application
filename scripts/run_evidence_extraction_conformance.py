@@ -23,7 +23,9 @@ from app.document_evidence import build_document_map_plan, segment_paragraphs
 from app.evidence_context import DocumentEvidenceContext, build_document_evidence_context
 from app.evidence_first_contracts import (
     DOCUMENT_DECISION_VERSION,
+    EVIDENCE_ELEMENT_TAGGING_INSTRUCTIONS,
     EVIDENCE_EXTRACTION_INSTRUCTIONS,
+    EVIDENCE_FACT_RETENTION_INSTRUCTIONS,
     EVIDENCE_OBSERVATION_VERSION,
     ExtractionNormalizationCapture,
     criterion_catalog_from_retrieval_plan,
@@ -58,6 +60,12 @@ def _arguments() -> argparse.Namespace:
     parser.add_argument("--model", required=True, help="Resolved model, for example google:model-name")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--max-output-tokens", type=int, default=DEFAULT_MAX_OUTPUT_TOKENS)
+    parser.add_argument("--fact-retention", action="store_true", help="Add only the fact-retention wording")
+    parser.add_argument("--element-tags", action="store_true", help="Use the tagged output contract")
+    parser.add_argument(
+        "--element-definitions", type=Path,
+        help="Optional JSON object keyed by criterion, each with a list of proposed elements",
+    )
     parser.add_argument(
         "--include-observations",
         action="store_true",
@@ -101,6 +109,7 @@ def _observation_signature(observation: Any) -> dict[str, Any]:
     return {
         "observation_id": observation.observation_id,
         "criterion_key": observation.criterion_key,
+        **({"element_key": observation.element_key} if observation.element_key is not None else {}),
         "signal_type": observation.signal_type,
         "citation_ids": list(observation.citation_ids),
     }
@@ -134,6 +143,7 @@ async def _run_request(
     catalog,
     document_context: DocumentEvidenceContext,
     max_output_tokens: int,
+    fact_retention: bool = False,
 ) -> tuple[Any, list[Any], list[dict[str, str]], dict[str, Any]]:
     paragraph_ids = list(dict.fromkeys(segment.paragraph_id for segment in window.segments))
     allowed_citation_ids = paragraph_ids + sorted(document_context.citation_ids)
@@ -160,6 +170,9 @@ async def _run_request(
         instruction_layers=(
             InstructionLayer("platform_security", PLATFORM_SKILL_INSTRUCTIONS),
             InstructionLayer("evidence_extraction", EVIDENCE_EXTRACTION_INSTRUCTIONS),
+            *((InstructionLayer("fact_retention", EVIDENCE_FACT_RETENTION_INSTRUCTIONS),) if fact_retention else ()),
+            *((InstructionLayer("element_tagging", EVIDENCE_ELEMENT_TAGGING_INSTRUCTIONS),)
+              if catalog.version == "criterion-catalog-v2" else ()),
         ),
         stable_context={
             "review_guidance": revision.content_markdown,
@@ -235,6 +248,8 @@ def main() -> None:
         "candidate_model": arguments.model,
         "max_output_tokens": arguments.max_output_tokens,
         "includes_observation_facts": arguments.include_observations,
+        "fact_retention": arguments.fact_retention,
+        "element_tags": arguments.element_tags,
     }
     with SessionLocal() as db:
         assessment_id = uuid.UUID(corpus["source_assessment"]["assessment_id"])
@@ -243,7 +258,22 @@ def main() -> None:
         retrieval_plan = assessment.configuration_snapshot.get("retrieval_plan")
         if not isinstance(retrieval_plan, dict):
             raise TypeError("Assessment does not contain a frozen retrieval plan")
-        catalog = criterion_catalog_from_retrieval_plan(retrieval_plan)
+        if arguments.element_definitions is not None:
+            if not arguments.element_tags:
+                raise ValueError("--element-definitions requires --element-tags")
+            definitions = json.loads(arguments.element_definitions.read_text(encoding="utf-8"))
+            criteria = retrieval_plan["criteria"]
+            if not isinstance(definitions, dict) or not set(definitions) <= {item["criterion_key"] for item in criteria}:
+                raise ValueError("Element definitions must be keyed by a frozen retrieval criterion")
+            retrieval_plan = {
+                **retrieval_plan,
+                "criteria": [{**item, "elements": definitions.get(item["criterion_key"], [])} for item in criteria],
+            }
+        catalog = criterion_catalog_from_retrieval_plan(
+            retrieval_plan, review_guidance=revision.content_markdown if arguments.element_tags else None
+        )
+        if arguments.element_tags and catalog.version != "criterion-catalog-v2":
+            raise ValueError("No valid element definitions are anchored in the frozen guidance")
         document = db.get(MatterDocument, uuid.UUID(arguments.case_id))
         if document is None:
             raise ValueError("Frozen replay document is unavailable")
@@ -301,6 +331,7 @@ def main() -> None:
                     catalog=catalog,
                     document_context=document_context,
                     max_output_tokens=arguments.max_output_tokens,
+                    fact_retention=arguments.fact_retention,
                 )
             )
             report.update(

@@ -4274,6 +4274,17 @@ export function definitionAssessmentHref(
   return query ? `${base}?${query}` : base;
 }
 
+type EvidenceCriterionPreview = {
+  criterion_key: string;
+  display_label: string;
+  elements: Array<{
+    element_key: string;
+    label: string;
+    kind: string;
+    guidance_quote: string;
+  }>;
+};
+
 function DefinitionAssessmentSummary({
   action,
 }: {
@@ -4292,6 +4303,9 @@ function DefinitionAssessmentSummary({
   )
     return null;
   const values = assessment as Record<string, unknown>;
+  const evidenceCriteria = Array.isArray(action.decision_context?.evidence_criteria)
+    ? (action.decision_context.evidence_criteria as EvidenceCriterionPreview[])
+    : [];
   const questions =
     values.question_counts &&
     typeof values.question_counts === "object" &&
@@ -4319,6 +4333,33 @@ function DefinitionAssessmentSummary({
             that limitation and continues to Q&amp;A setup.
           </p>
         </div>
+      ) : null}
+      {action.stage_key === "DEFINITION_ACCEPTANCE" && evidenceCriteria.length > 0 ? (
+        <details className="mb-3 rounded-lg border p-3 text-sm">
+          <summary className="cursor-pointer font-medium">
+            Evidence elements in this guidance
+          </summary>
+          <div className="mt-3 space-y-3">
+            {evidenceCriteria.map((criterion) => (
+              <div key={criterion.criterion_key}>
+                <p className="font-medium">{criterion.display_label}</p>
+                <ul className="mt-1 space-y-2">
+                  {criterion.elements.map((element) => (
+                    <li key={element.element_key}>
+                      <span>{element.label}</span>
+                      <span className="ml-2 text-xs text-muted-foreground">
+                        {friendly(element.kind)}
+                      </span>
+                      <blockquote className="mt-1 border-l pl-2 text-xs text-muted-foreground">
+                        {element.guidance_quote}
+                      </blockquote>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+        </details>
       ) : null}
       <div className="mb-3 grid gap-2 rounded-lg border bg-background/70 p-3 text-sm sm:grid-cols-2 lg:grid-cols-4">
         <div>

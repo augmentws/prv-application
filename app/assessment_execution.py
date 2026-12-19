@@ -45,6 +45,7 @@ from app.document_evidence import (
     validate_document_analysis_citations,
 )
 from app.embedding_gateway import get_query_embedding_gateway
+from app.evidence_first_contracts import grounded_criterion_elements
 from app.evidence_routing import DIRECT_SYNTHESIS_SOURCE
 from app.evidence_synthesis_inputs import (
     assessment_uses_evidence_first_synthesis,
@@ -227,10 +228,17 @@ def _validate_retrieval_plan(output: dict[str, Any]) -> None:
         raise AssessmentError(f"Retrieval queries reference unknown criteria: {', '.join(unknown)}")
 
 
-def _normalized_retrieval_plan(output: dict[str, Any]) -> dict[str, Any]:
+def _normalized_retrieval_plan(output: dict[str, Any], *, review_guidance: str) -> dict[str, Any]:
     _validate_retrieval_plan(output)
+    criteria = []
+    for raw in output["criteria"]:
+        criterion = {key: value for key, value in raw.items() if key != "elements"}
+        elements = grounded_criterion_elements(raw.get("elements"), review_guidance=review_guidance)
+        if elements:
+            criterion["elements"] = [element.model_dump(mode="json") for element in elements]
+        criteria.append(criterion)
     return {
-        "criteria": output["criteria"],
+        "criteria": criteria,
         "queries": [_normalized_query(item, ordinal=index)[0] for index, item in enumerate(output["queries"], start=1)],
         "sampling_guidance": output.get("sampling_guidance") or {},
     }
@@ -423,7 +431,7 @@ def plan_retrieval(db: Session, assessment_id: uuid.UUID, *, model: Any | None =
             model=model,
         )
     )
-    plan = _normalized_retrieval_plan(output)
+    plan = _normalized_retrieval_plan(output, review_guidance=revision.content_markdown)
     _replace_retrieval_plan(db, assessment, workflow, plan)
     step.status = "COMPLETED"
     step.completed_count = 1
@@ -508,7 +516,13 @@ def refine_retrieval_plan(
             model=model,
         )
     )
-    plan = _normalized_retrieval_plan(output)
+    plan = _normalized_retrieval_plan(output, review_guidance=revision.content_markdown)
+    # Search feedback can refine the query plan. Keep element definitions pinned to the initial guidance plan.
+    previous_elements = {item["criterion_key"]: item.get("elements") for item in previous_plan["criteria"]}
+    for criterion in plan["criteria"]:
+        criterion.pop("elements", None)
+        if elements := previous_elements[criterion["criterion_key"]]:
+            criterion["elements"] = elements
     rows = _replace_retrieval_plan(db, assessment, workflow, plan)
     step.status = "COMPLETED"
     step.completed_count += 1

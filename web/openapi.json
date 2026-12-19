@@ -14337,6 +14337,91 @@
         }
       }
     },
+    "/v1/matters/{matter_id}/review-batches/{batch_id}/reviewer-coding/family-consistency": {
+      "get": {
+        "tags": [
+          "review batches"
+        ],
+        "summary": "Preview Family Coding Consistency",
+        "operationId": "preview_family_coding_consistency_v1_matters__matter_id__review_batches__batch_id__reviewer_coding_family_consistency_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "matter_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Matter Id"
+            }
+          },
+          {
+            "name": "batch_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Batch Id"
+            }
+          },
+          {
+            "name": "metadata_definition_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Metadata Definition Id"
+            }
+          },
+          {
+            "name": "reviewer_revision",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Reviewer Revision"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FamilyCodingConsistencyPreview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/matters/{matter_id}/review-batches/{batch_id}/reviewer-coding/documents/{document_id}": {
       "get": {
         "tags": [
@@ -41514,6 +41599,130 @@
           "excerpt_hash"
         ],
         "title": "FactSourceReference"
+      },
+      "FamilyCodingConflict": {
+        "properties": {
+          "collection_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Collection Id"
+          },
+          "family_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Family Id"
+          },
+          "coded_documents": {
+            "items": {
+              "$ref": "#/components/schemas/FamilyCodingDocument"
+            },
+            "type": "array",
+            "title": "Coded Documents"
+          },
+          "uncoded_document_count": {
+            "type": "integer",
+            "title": "Uncoded Document Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "collection_id",
+          "family_id",
+          "coded_documents",
+          "uncoded_document_count"
+        ],
+        "title": "FamilyCodingConflict"
+      },
+      "FamilyCodingConsistencyPreview": {
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "const": 1,
+            "title": "Schema Version",
+            "default": 1
+          },
+          "batch_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Batch Id"
+          },
+          "metadata_definition_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Metadata Definition Id"
+          },
+          "reviewer_coding_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Reviewer Coding Id"
+          },
+          "reviewer_revision": {
+            "type": "integer",
+            "title": "Reviewer Revision"
+          },
+          "document_count": {
+            "type": "integer",
+            "title": "Document Count"
+          },
+          "missing_family_data_count": {
+            "type": "integer",
+            "title": "Missing Family Data Count"
+          },
+          "no_family_count": {
+            "type": "integer",
+            "title": "No Family Count"
+          },
+          "comparable_family_count": {
+            "type": "integer",
+            "title": "Comparable Family Count"
+          },
+          "conflicts": {
+            "items": {
+              "$ref": "#/components/schemas/FamilyCodingConflict"
+            },
+            "type": "array",
+            "title": "Conflicts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "batch_id",
+          "metadata_definition_id",
+          "reviewer_coding_id",
+          "reviewer_revision",
+          "document_count",
+          "missing_family_data_count",
+          "no_family_count",
+          "comparable_family_count",
+          "conflicts"
+        ],
+        "title": "FamilyCodingConsistencyPreview"
+      },
+      "FamilyCodingDocument": {
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Document Id"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "title": "Value"
+          }
+        },
+        "type": "object",
+        "required": [
+          "document_id",
+          "value"
+        ],
+        "title": "FamilyCodingDocument"
       },
       "FeatureContract": {
         "properties": {

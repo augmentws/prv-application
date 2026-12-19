@@ -152,6 +152,7 @@ import type {
   FactIssueCatalogEntry,
   FactIssueMembershipPreviewCreate,
   FactIssueMembershipPreviewRead,
+  FamilyCodingConsistencyPreview,
   GetAssessmentExecutionV1MattersMatterIdDefinitionAssessmentsAssessmentIdExecutionGetParams,
   GetEffectivePermissionsV1AuthorizationEffectiveGetParams,
   GetLegalTeamCandidatesV1MattersMatterIdIdentityAnalysisJobsAnalysisIdLegalTeamDiscoveryCandidatesGetParams,
@@ -318,6 +319,7 @@ import type {
   NotificationPage,
   PermissionRead,
   PreviewClassificationModelScoringPredictionsV1MattersMatterIdClassificationModelsClassificationModelIdScoringRunsScoringRunIdPredictionsGetParams,
+  PreviewFamilyCodingConsistencyV1MattersMatterIdReviewBatchesBatchIdReviewerCodingFamilyConsistencyGetParams,
   PrivilegeFamilyContextPrepare,
   QuestionAnsweringWholeMatterRunCreate,
   ReadProgramFinalAlignmentV1MattersMatterIdReviewProgramsProgramIdRunsRunIdFinalAlignmentGetParams,
@@ -13654,6 +13656,67 @@ export const getReviewBatchRunProgressV1MattersMatterIdReviewBatchesBatchIdRunsR
 
   const data: getReviewBatchRunProgressV1MattersMatterIdReviewBatchesBatchIdRunsRunIdProgressGetResponse['data'] = body ? JSON.parse(body) : {}
   return { data, status: res.status, headers: res.headers } as getReviewBatchRunProgressV1MattersMatterIdReviewBatchesBatchIdRunsRunIdProgressGetResponse
+}
+
+
+
+export type previewFamilyCodingConsistencyV1MattersMatterIdReviewBatchesBatchIdReviewerCodingFamilyConsistencyGetResponse200 = {
+  data: FamilyCodingConsistencyPreview
+  status: 200
+}
+
+export type previewFamilyCodingConsistencyV1MattersMatterIdReviewBatchesBatchIdReviewerCodingFamilyConsistencyGetResponse422 = {
+  data: HTTPValidationError
+  status: 422
+}
+
+export type previewFamilyCodingConsistencyV1MattersMatterIdReviewBatchesBatchIdReviewerCodingFamilyConsistencyGetResponseSuccess = (previewFamilyCodingConsistencyV1MattersMatterIdReviewBatchesBatchIdReviewerCodingFamilyConsistencyGetResponse200) & {
+  headers: Headers;
+};
+export type previewFamilyCodingConsistencyV1MattersMatterIdReviewBatchesBatchIdReviewerCodingFamilyConsistencyGetResponseError = (previewFamilyCodingConsistencyV1MattersMatterIdReviewBatchesBatchIdReviewerCodingFamilyConsistencyGetResponse422) & {
+  headers: Headers;
+};
+
+export type previewFamilyCodingConsistencyV1MattersMatterIdReviewBatchesBatchIdReviewerCodingFamilyConsistencyGetResponse = (previewFamilyCodingConsistencyV1MattersMatterIdReviewBatchesBatchIdReviewerCodingFamilyConsistencyGetResponseSuccess | previewFamilyCodingConsistencyV1MattersMatterIdReviewBatchesBatchIdReviewerCodingFamilyConsistencyGetResponseError)
+
+export const getPreviewFamilyCodingConsistencyV1MattersMatterIdReviewBatchesBatchIdReviewerCodingFamilyConsistencyGetUrl = (matterId: string,
+    batchId: string,
+    params: PreviewFamilyCodingConsistencyV1MattersMatterIdReviewBatchesBatchIdReviewerCodingFamilyConsistencyGetParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/core/v1/matters/${matterId}/review-batches/${batchId}/reviewer-coding/family-consistency?${stringifiedParams}` : `/api/core/v1/matters/${matterId}/review-batches/${batchId}/reviewer-coding/family-consistency`
+}
+
+/**
+ * @summary Preview Family Coding Consistency
+ */
+export const previewFamilyCodingConsistencyV1MattersMatterIdReviewBatchesBatchIdReviewerCodingFamilyConsistencyGet = async (matterId: string,
+    batchId: string,
+    params: PreviewFamilyCodingConsistencyV1MattersMatterIdReviewBatchesBatchIdReviewerCodingFamilyConsistencyGetParams, options?: RequestInit): Promise<previewFamilyCodingConsistencyV1MattersMatterIdReviewBatchesBatchIdReviewerCodingFamilyConsistencyGetResponse> => {
+
+  const res = await fetch(getPreviewFamilyCodingConsistencyV1MattersMatterIdReviewBatchesBatchIdReviewerCodingFamilyConsistencyGetUrl(matterId,batchId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+)
+
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: previewFamilyCodingConsistencyV1MattersMatterIdReviewBatchesBatchIdReviewerCodingFamilyConsistencyGetResponse['data'] = body ? JSON.parse(body) : {}
+  return { data, status: res.status, headers: res.headers } as previewFamilyCodingConsistencyV1MattersMatterIdReviewBatchesBatchIdReviewerCodingFamilyConsistencyGetResponse
 }
 
 

@@ -165,6 +165,7 @@ def queue_analysis_task_batch(
     task_version: MatterAnalysisTaskVersion,
     initiated_by_user_id: uuid.UUID,
     execution_profile: AnalysisTaskExecutionProfile | None = None,
+    idempotency_key: str | None = None,
     dispatch: bool = True,
     notification_parent_type: str | None = None,
     notification_parent_id: uuid.UUID | None = None,
@@ -390,6 +391,7 @@ def queue_analysis_task_batch(
         result_policy="ISOLATED",
         workflow_run_record_id=workflow.id,
         current_workflow_run_id=workflow.id,
+        idempotency_key=idempotency_key,
         configuration_snapshot={
             "mode": "BATCH",
             "scope_type": "REVIEW_BATCH",

@@ -192,11 +192,11 @@ def main() -> None:
     invalid_cases: list[dict[str, str]] = []
 
     with SessionLocal() as db:
-        assessment, workflow, _revision, matter = _records(db, assessment_id)
+        assessment, workflow, revision, matter = _records(db, assessment_id)
         retrieval_plan = assessment.configuration_snapshot.get("retrieval_plan")
         if not isinstance(retrieval_plan, dict):
             raise TypeError("Assessment does not contain a frozen retrieval plan")
-        catalog = criterion_catalog_from_retrieval_plan(retrieval_plan)
+        catalog = criterion_catalog_from_retrieval_plan(retrieval_plan, review_guidance=revision.content_markdown)
         for document_id, case in cases.items():
             report_path = (
                 arguments.report_directory
