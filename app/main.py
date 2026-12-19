@@ -1,3 +1,6 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
@@ -38,6 +41,7 @@ from app.routers import (
     matter_templates,
     matter_topics,
     matters,
+    mcp,
     metadata,
     metadata_groups,
     notifications,
@@ -54,11 +58,18 @@ from artifact_service.auth import get_embedded_artifact_principal
 # Load every settings object at import so a development secret outside development stops startup.
 load_core_runtime_settings()
 
+
+@asynccontextmanager
+async def core_lifespan(application: FastAPI) -> AsyncIterator[None]:
+    async with agent_event_lifespan(), mcp.mcp_lifespan(application, get_settings()):
+        yield
+
+
 app = FastAPI(
     title="Priv-View Core API",
     version="0.1.0",
     description="Phase-one Core API for authentication, hierarchical tenants, clients, matters, and matter metadata definitions.",
-    lifespan=agent_event_lifespan,
+    lifespan=core_lifespan,
 )
 
 
@@ -91,6 +102,7 @@ def health() -> dict:
 
 
 app.include_router(auth.router)
+app.include_router(mcp.router)
 app.include_router(audit_records.router)
 app.include_router(authorization.router)
 app.include_router(bulk_tags.router)

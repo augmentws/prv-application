@@ -35,6 +35,14 @@ Select one or more shared metadata groups to define the coding fields. The syste
 
 Use **Groups** in the Batches table or review workspace to change that batch snapshot. Check groups to add them, uncheck groups to remove them, then select **Save groups**. Removing a group hides its fields from subsequent batch coding without deleting reviewer values already stored for the batch.
 
+## Create a batch from selected results with MCP
+
+In an MCP client connected to Core, select up to 200 results from a matter or review-batch search. You need permission to view the documents and create batches in the matter. A review-batch search also requires access to the source batch.
+
+Ask the client to preview the selected documents under the proposed batch name. Check the titles or control numbers and their order, then confirm within 15 minutes. Confirmation returns the batch ID and build status. The batch uses the previewed document IDs in that order. If the confirmation response is lost, retry with the same preview token to retrieve the original batch ID.
+
+Follow the build on the matter's **Batches** page. Once the batch is **Ready**, you can open it for review or use it to run a published Analysis Task that allows the scope.
+
 ## Status
 
 A batch normally moves from **Queued** to **Building** to **Ready**. Its durable job reports whether it is resolving the population, materializing membership, or syncing search, together with document progress and the attempt number. Matter managers can cancel an active build and retry a failed or canceled build; a retry creates a new attempt without erasing the earlier result.

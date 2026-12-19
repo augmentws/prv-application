@@ -22,6 +22,7 @@ from app.evidence_first_artifacts import (
     evidence_observation_source_hash,
 )
 from app.evidence_first_contracts import (
+    EVIDENCE_ELEMENT_TAGGING_INSTRUCTIONS,
     ExtractionNormalizationCapture,
     FrozenCriterionCatalog,
     extraction_output_schemas,
@@ -130,6 +131,10 @@ class ManagedEvidenceUnitExtractor:
     refresh_workflow_usage: bool = True
     checkpoint_before_model_call: bool = True
     rate_limit_policy: ModelRateLimitPolicy | None = None
+
+    @property
+    def element_instructions(self) -> str | None:
+        return EVIDENCE_ELEMENT_TAGGING_INSTRUCTIONS if self.catalog.version == "criterion-catalog-v2" else None
 
     def prepare_model_call(
         self,
@@ -274,6 +279,7 @@ class ManagedEvidenceUnitExtractor:
             output_schema=prepared.application_schema,
             provider_output_schema=prepared.provider_schema,
             limits=self.skill_version.limits,
+            additional_instructions=self.element_instructions,
             refresh_workflow_usage=self.refresh_workflow_usage,
             checkpoint_before_model_call=self.checkpoint_before_model_call,
             rate_limit_policy=self.rate_limit_policy or evidence_extraction_rate_limit_policy(),

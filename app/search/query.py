@@ -864,6 +864,7 @@ def execute_search(
     matter_id: str,
     query_vector: list[float] | None = None,
     required_filters: list[dict[str, Any]] | None = None,
+    source_paths: tuple[str, ...] | None = None,
 ) -> MatterSearchResponse:
     body = compile_search_request(
         request,
@@ -873,6 +874,8 @@ def execute_search(
         query_vector=query_vector,
         required_filters=required_filters,
     )
+    if source_paths is not None:
+        body["_source"] = {"includes": list(source_paths)}
     if request.search_mode == "HYBRID":
         client.ensure_rrf_search_pipeline(RRF_SEARCH_PIPELINE)
         raw = client.search(alias_name, body, search_pipeline=RRF_SEARCH_PIPELINE)

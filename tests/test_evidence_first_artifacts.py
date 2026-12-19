@@ -21,6 +21,7 @@ from app.evidence_first_artifacts import (
     compact_observation_results,
     compacted_observations_bytes,
     compacted_observations_derivation_key,
+    compacted_observations_schema_version,
     evaluation_plan_bytes,
     evidence_observation_source_hash,
     load_compacted_observations_bytes,
@@ -154,7 +155,7 @@ def test_evaluation_plan_rejects_tampered_content() -> None:
 def test_evidence_first_artifact_types_enforce_expected_media() -> None:
     assert ANALYSIS_EVALUATION_PLAN_SCHEMA_VERSION == 1
     assert ANALYSIS_OBSERVATION_FRAGMENT_SCHEMA_VERSION == 2
-    assert ANALYSIS_OBSERVATIONS_SCHEMA_VERSION == 1
+    assert ANALYSIS_OBSERVATIONS_SCHEMA_VERSION == 2
     assert allowed_media_types(ArtifactType.ANALYSIS_EVALUATION_PLAN) == {"application/json"}
     assert allowed_media_types(ArtifactType.ANALYSIS_OBSERVATION_FRAGMENT) == {
         "application/vnd.apache.parquet",
@@ -170,7 +171,7 @@ def test_evidence_first_artifact_types_enforce_expected_media() -> None:
 
 
 def _unit_result(
-    *, adjusted: bool = False
+    *, adjusted: bool = False, element_key: str | None = None
 ) -> tuple[EvidenceEvaluationPlan, EvidenceExtractionUnitResult]:
     plan, _ = _plan()
     unit = plan.extraction_units[0]
@@ -181,12 +182,14 @@ def _unit_result(
             source_hash=plan.source_content_hash,
             source_unit_id=unit.unit_id,
             criterion_key="draft_contracts_and_documents",
+            element_key=element_key,
             signal_type="NEAR_MISS",
             fact=fact,
             citation_ids=citation_ids,
         ),
         source_unit_id=unit.unit_id,
         criterion_key="draft_contracts_and_documents",
+        element_key=element_key,
         signal_type="NEAR_MISS",
         fact=fact,
         citation_ids=citation_ids,
@@ -355,6 +358,21 @@ def test_compaction_selects_latest_attempt_and_round_trips() -> None:
     assert compacted_observations_derivation_key(restored) == (
         compacted_observations_derivation_key(compacted)
     )
+
+
+def test_tagged_observation_survives_fragment_and_compacted_parquet() -> None:
+    plan, tagged = _unit_result(element_key="legal_purpose")
+    restored = load_observation_fragment_bytes(observation_fragment_bytes(plan, [tagged]))
+    assert restored[0].observations[0].element_key == "legal_purpose"
+    compacted = compact_observation_results(plan, restored)
+    assert compacted_observations_schema_version(compacted) == 2
+    assert load_compacted_observations_bytes(compacted_observations_bytes(compacted)) == compacted
+
+    _, untagged = _unit_result()
+    legacy = compact_observation_results(plan, [untagged])
+    assert compacted_observations_schema_version(legacy) == 1
+    assert "element_key" not in legacy.observations[0].model_dump(mode="json")
+    assert load_compacted_observations_bytes(compacted_observations_bytes(legacy)) == legacy
 
 
 def test_compaction_reports_exact_gaps_and_material_adjustments() -> None:

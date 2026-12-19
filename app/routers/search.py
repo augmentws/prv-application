@@ -420,8 +420,20 @@ def search_matter(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_settings),
 ) -> MatterSearchResponse:
+    return execute_authorized_matter_search(matter_id, payload, principal=principal, db=db, settings=settings)
+
+
+def execute_authorized_matter_search(
+    matter_id: uuid.UUID,
+    payload: MatterSearchRequest,
+    *,
+    principal: Principal,
+    db: Session,
+    settings: Settings,
+    source_paths: tuple[str, ...] | None = None,
+) -> MatterSearchResponse:
     matter = _matter(db, matter_id, principal)
-    return execute_matter_search(matter, payload, db=db, settings=settings)
+    return execute_matter_search(matter, payload, db=db, settings=settings, source_paths=source_paths)
 
 
 def execute_matter_search(
@@ -432,6 +444,7 @@ def execute_matter_search(
     settings: Settings,
     required_filters: list[dict[str, Any]] | None = None,
     keyword_search_scope: MatterSearchRequest | None = None,
+    source_paths: tuple[str, ...] | None = None,
 ) -> MatterSearchResponse:
     if not settings.search_enabled:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Search is disabled")
@@ -486,6 +499,7 @@ def execute_matter_search(
             matter_id=str(matter.id),
             query_vector=query_vector,
             required_filters=scoped_filters,
+            source_paths=source_paths,
         )
     except OpenSearchError as exc:
         logger.exception(

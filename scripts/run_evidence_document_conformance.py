@@ -308,7 +308,7 @@ def main() -> None:
         retrieval_plan = assessment.configuration_snapshot.get("retrieval_plan")
         if not isinstance(retrieval_plan, dict):
             raise TypeError("Assessment does not contain a frozen retrieval plan")
-        catalog = criterion_catalog_from_retrieval_plan(retrieval_plan)
+        catalog = criterion_catalog_from_retrieval_plan(retrieval_plan, review_guidance=revision.content_markdown)
         document = db.get(MatterDocument, uuid.UUID(arguments.case_id))
         if document is None:
             raise ValueError("Frozen replay document is unavailable")

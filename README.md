@@ -207,6 +207,98 @@ Only the `ADMIN` role is implemented in phase one. The schema keeps tenant, clie
 
 Metadata events and their affected `document_metadata_current` rows are written in the same Core transaction. The application command service—not a database trigger—enforces matter ownership, field type, cardinality, assertion policy, explicit event relationships, and deterministic resolution. The same transaction records the audit entry and creates a durable search-upsert operation; search indexing may finish asynchronously without becoming the source of truth.
 
+## MCP API
+
+Core serves a stateless Streamable HTTP MCP endpoint at `/mcp` when `MCP_ENABLED=true`.
+Set it in the Core API environment before starting or redeploying the API. The default
+host allowlist covers loopback names and addresses. If a proxy forwards a different
+`Host`, set `MCP_ALLOWED_HOSTS` to a JSON array of the accepted values. Requests with
+an `Origin` header must match `MCP_ALLOWED_ORIGINS`, which defaults to an empty list.
+See the [MCP transport specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports).
+
+Point a Streamable HTTP MCP client at the Core URL, such as `http://127.0.0.1:8000/mcp`.
+Configure it to send `Authorization: Bearer <Core access token>` on every request.
+Use an access token from the existing Core login flow and refresh it through Core when
+it expires. The initial integration supports clients that can supply bearer headers.
+OAuth discovery and interactive sign-in from an MCP client are future work.
+
+Use the tools in this order to run a family coding preview.
+
+1. `list_review_matters` lists active matters the caller can view. `name_contains` is optional.
+2. `list_review_batches` takes `matter_id` and lists the caller's visible batches.
+   `name_contains` is optional here too.
+3. `get_review_batch_coding_context` takes `matter_id` and `batch_id`. It returns the
+   eligible coding fields and the caller's current reviewer revision. A null revision
+   means the caller has yet to start reviewer coding in the application.
+4. `preview_family_coding_consistency` takes `matter_id`, `batch_id`, and
+   `metadata_definition_id`. Omitting `reviewer_revision` uses the caller's current
+   revision. The structured result matches the REST preview.
+
+For the first three tools, pass `next_after_id` back as `after_id` when another page
+is available. `limit` defaults to 25 and can be set up to 100. Core checks matter
+permissions and batch assignment on each call. The tools read only the caller's reviewer
+coding and leave the review batch and coding untouched.
+
+Use `search_documents` to find documents in a matter. Pass `matter_id` and a `query`,
+and include `batch_id` to search only that review batch. Keyword search is the default.
+Use `search_mode` to select `SEMANTIC` or `HYBRID` where embeddings are available.
+Optional `filters` use Core's metadata filter syntax. For example, `{"field":"key_document",
+"operator":"EQ","value":true}` limits results to documents marked as key documents.
+
+Search returns document IDs, display fields, scores, and excerpts of up to 600 characters
+when available. `limit` defaults to 10 and can be set up to 25. To page through a search,
+keep the same scope, query, and filters, and pass `next_offset` back as `offset`. The
+search window ends at 10,000 results. The result flags search timeouts and provides no
+continuation for a partial result.
+
+To make a review batch from selected search hits, call `preview_review_batch_creation`
+with the matter ID, batch name, and 1 to 200 distinct `document_ids` in the desired
+order. Pass the search's `batch_id` as `source_batch_id` for batch-scoped results.
+Core checks document and source-batch access and returns the exact selection with
+document labels and a signed preview token. Show the selection to the operator.
+
+Once the operator approves it, call `confirm_review_batch_creation` with that
+`preview_token` and `confirmed: true`. The response contains the `batch_id` and its
+build status. Confirmation creates an explicit-document batch through the existing
+workflow. Both tools require `batch.create` and `document.view`. A fresh confirmation
+must arrive within 15 minutes of previewing. Retry a submitted confirmation with the
+same token to recover the original batch ID, even after the preview expires.
+
+Use `read_document_text` with the `matter_id` and `document_id` from a search hit.
+Include the same `batch_id` if the search was scoped to a review batch. The tool checks
+document access, batch assignment, and batch membership before reading the text.
+
+The tool returns the verified text and its source artifact ID and SHA-256 in one response.
+It uses the existing `AGENT_BATCH_CHAT_DOCUMENT_MAX_CHARACTERS` setting, which defaults
+to 20,000. When the text is longer, the response contains the beginning and sets
+`truncated` to `true`. Source artifacts are subject to `SEARCH_BODY_TEXT_MAX_BYTES`.
+
+Use `list_analysis_tasks` with a `matter_id` to see task types, status, and published
+versions. `list_analysis_task_runs` takes `matter_id` and `task_id` and shows scope,
+status, progress, and available counts for question answering, classification, and fact
+development. Pass `run_id` to check a specific run, or use `next_offset` to continue a
+list. Fact-development runs retain their `analysis_task.run` permission requirement.
+
+Use `start_analysis_task_run` with `matter_id`, `task_id`, and an `idempotency_key`
+to queue an active Analysis Task. Supply `batch_id` for a ready review batch, or
+omit it for whole-matter scope if the task permits it. Core uses the published
+version or the batch's pinned version by default. Pass `task_version_id` to select
+a version explicitly. Classification also requires a compatible completed
+`embedding_job_id`. Fact development uses matter metadata and can add or update
+matter facts.
+
+Launching requires `analysis_task.view`. Core checks `batch.run_analysis` for review-batch
+question answering and `analysis_task.run` for other launches. Batch launches also
+require `batch.view` and access to the selected batch. The tool
+returns `run_id`, status, scope, and the pinned task version ID. Use the run ID
+with `list_analysis_task_runs` to follow progress. Reuse the same key for a retry
+of the same launch to get the original run ID. Use a new key for a new run.
+
+`get_question_answering_result` takes `matter_id`, `task_id`, `run_id`, and `document_id`.
+It returns the stored answers, evidence, and recommendations for that document. The
+output identifies the source artifact and task version. MCP exposes classification
+and fact-development run counts through the status tool.
+
 ## Artifact API
 
 | Method | Path | Purpose |

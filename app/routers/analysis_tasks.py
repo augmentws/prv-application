@@ -158,7 +158,7 @@ def _require_task_permission(
     return matter
 
 
-def _require_task_viewer(db: Session, principal: Principal, matter_id: uuid.UUID) -> Matter:
+def require_analysis_task_viewer(db: Session, principal: Principal, matter_id: uuid.UUID) -> Matter:
     return _require_task_permission(db, principal, matter_id, "analysis_task.view")
 
 
@@ -180,6 +180,13 @@ def _require_task(db: Session, *, matter_id: uuid.UUID, task_id: uuid.UUID) -> M
     if task is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Matter Analysis Task not found")
     return task
+
+
+def require_analysis_task_for_view(
+    db: Session, principal: Principal, matter_id: uuid.UUID, task_id: uuid.UUID
+) -> MatterAnalysisTask:
+    require_analysis_task_viewer(db, principal, matter_id)
+    return _require_task(db, matter_id=matter_id, task_id=task_id)
 
 
 def _task_version(
@@ -442,7 +449,7 @@ def list_analysis_tasks(
     principal: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> list[MatterAnalysisTaskRead]:
-    _require_task_viewer(db, principal, matter_id)
+    require_analysis_task_viewer(db, principal, matter_id)
     tasks = db.scalars(
         select(MatterAnalysisTask)
         .where(MatterAnalysisTask.matter_id == matter_id)
@@ -459,25 +466,14 @@ def list_question_answering_jobs(
     principal: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> list[MatterQuestionAnsweringJobRead]:
-    _require_task_viewer(db, principal, matter_id)
-    filters = [
-        or_(ReviewBatch.matter_id == matter_id, AnalysisInputManifest.matter_id == matter_id),
-        ReviewBatchRun.run_type == "WORKFLOW",
-        job_not_archived(ANALYSIS_TASK_BATCH_RUN_JOB_TYPE, ReviewBatchRun.id),
-    ]
+    require_analysis_task_viewer(db, principal, matter_id)
+    statement = question_answering_runs_query(matter_id)
     if batch_set_id is not None:
-        filters.append(ReviewBatchRun.analysis_task_batch_set_id == batch_set_id)
+        statement = statement.where(ReviewBatchRun.analysis_task_batch_set_id == batch_set_id)
     if review_batch_id is not None:
-        filters.append(ReviewBatchRun.review_batch_id == review_batch_id)
+        statement = statement.where(ReviewBatchRun.review_batch_id == review_batch_id)
     rows = db.execute(
-        select(ReviewBatchRun, ReviewBatch)
-        .outerjoin(ReviewBatch, ReviewBatch.id == ReviewBatchRun.review_batch_id)
-        .outerjoin(
-            AnalysisInputManifest,
-            AnalysisInputManifest.id == ReviewBatchRun.analysis_input_manifest_id,
-        )
-        .where(*filters)
-        .order_by(ReviewBatchRun.created_at.desc(), ReviewBatchRun.id.desc())
+        statement.order_by(ReviewBatchRun.created_at.desc(), ReviewBatchRun.id.desc())
     ).all()
     if not rows:
         return []
@@ -575,6 +571,19 @@ def list_question_answering_jobs(
     return jobs
 
 
+def question_answering_runs_query(matter_id: uuid.UUID):
+    return (
+        select(ReviewBatchRun, ReviewBatch)
+        .outerjoin(ReviewBatch, ReviewBatch.id == ReviewBatchRun.review_batch_id)
+        .outerjoin(AnalysisInputManifest, AnalysisInputManifest.id == ReviewBatchRun.analysis_input_manifest_id)
+        .where(
+            or_(ReviewBatch.matter_id == matter_id, AnalysisInputManifest.matter_id == matter_id),
+            ReviewBatchRun.run_type == "WORKFLOW",
+            job_not_archived(ANALYSIS_TASK_BATCH_RUN_JOB_TYPE, ReviewBatchRun.id),
+        )
+    )
+
+
 @router.post("", response_model=MatterAnalysisTaskRead, status_code=status.HTTP_201_CREATED)
 def create_matter_analysis_task(
     matter_id: uuid.UUID,
@@ -633,8 +642,7 @@ def get_analysis_task(
     principal: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> MatterAnalysisTaskRead:
-    _require_task_viewer(db, principal, matter_id)
-    return _task_read(db, _require_task(db, matter_id=matter_id, task_id=task_id))
+    return _task_read(db, require_analysis_task_for_view(db, principal, matter_id, task_id))
 
 
 @router.get("/{task_id}/batch-sets", response_model=list[AnalysisTaskBatchSetRead])
@@ -644,7 +652,7 @@ def list_analysis_task_batch_sets(
     principal: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> list[AnalysisTaskBatchSetRead]:
-    _require_task_viewer(db, principal, matter_id)
+    require_analysis_task_viewer(db, principal, matter_id)
     task = _require_task(db, matter_id=matter_id, task_id=task_id)
     rows = list(
         db.scalars(
@@ -709,7 +717,7 @@ def get_analysis_task_batch_set(
     principal: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> AnalysisTaskBatchSetRead:
-    _require_task_viewer(db, principal, matter_id)
+    require_analysis_task_viewer(db, principal, matter_id)
     _require_task(db, matter_id=matter_id, task_id=task_id)
     return _batch_set_read(
         db,
@@ -899,7 +907,7 @@ def list_analysis_task_batch_set_runs(
     principal: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> list[AnalysisTaskBatchSetRun]:
-    _require_task_viewer(db, principal, matter_id)
+    require_analysis_task_viewer(db, principal, matter_id)
     _require_task(db, matter_id=matter_id, task_id=task_id)
     batch_set = _require_batch_set(db, matter_id=matter_id, task_id=task_id, batch_set_id=batch_set_id)
     return list(
@@ -1061,7 +1069,7 @@ def list_analysis_task_versions(
     principal: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> list[MatterAnalysisTaskVersionRead]:
-    _require_task_viewer(db, principal, matter_id)
+    require_analysis_task_viewer(db, principal, matter_id)
     task = _require_task(db, matter_id=matter_id, task_id=task_id)
     versions = list(
         db.scalars(
@@ -1084,7 +1092,7 @@ def list_analysis_task_execution_profiles(
     principal: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> list[AnalysisTaskExecutionProfile]:
-    _require_task_viewer(db, principal, matter_id)
+    require_analysis_task_viewer(db, principal, matter_id)
     task = _require_task(db, matter_id=matter_id, task_id=task_id)
     task_version = _task_version(db, task_id=task.id, version_number=version_number)
     return execution_profiles_for_version(db, task_version.id)
@@ -1210,7 +1218,7 @@ def list_analysis_task_runs(
     principal: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> list[MatterAnalysisTaskRun]:
-    _require_task_viewer(db, principal, matter_id)
+    require_analysis_task_viewer(db, principal, matter_id)
     task = _require_task(db, matter_id=matter_id, task_id=task_id)
     return list(
         db.scalars(
@@ -1678,7 +1686,7 @@ def get_analysis_task_playground_run(
     principal: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> MatterAnalysisTaskPlaygroundRunRead:
-    _require_task_viewer(db, principal, matter_id)
+    require_analysis_task_viewer(db, principal, matter_id)
     task = _require_task(db, matter_id=matter_id, task_id=task_id)
     task_version = _task_version(db, task_id=task.id, version_number=version_number)
     workflow = db.get(WorkflowRun, workflow_run_id)

@@ -16,6 +16,7 @@ email-validator = "*"
 boto3 = "*"
 python-multipart = "*"
 httpx = "*"
+mcp = "==2.2.0"
 dbos = "*"
 pydantic-ai = {extras = ["dbos"], version = "*"}
 pyarrow = "*"

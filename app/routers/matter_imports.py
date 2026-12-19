@@ -90,6 +90,13 @@ def _matter_document(
     return document
 
 
+def get_matter_document_for_view(
+    db: Session, principal: Principal, matter_id: uuid.UUID, document_id: uuid.UUID
+) -> tuple[Matter, MatterDocument]:
+    matter = _matter(db, matter_id, principal, "document.view")
+    return matter, _matter_document(db, matter.id, document_id)
+
+
 def _refresh_import_totals(
     db: Session,
     jobs: list[MatterDocumentImportJob],
@@ -846,8 +853,7 @@ def get_matter_document_content(
     principal: Principal = Depends(get_principal),
     db: Session = Depends(get_db),
 ) -> Response:
-    matter = _matter(db, matter_id, principal, "document.view")
-    document = _matter_document(db, matter.id, document_id)
+    matter, document = get_matter_document_for_view(db, principal, matter_id, document_id)
     try:
         item = get_collection_item_read(
             collection_item_id=document.collection_item_id,

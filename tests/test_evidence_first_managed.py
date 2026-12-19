@@ -18,13 +18,14 @@ from app.evidence_first_artifacts import (
     build_evidence_evaluation_plan,
     validate_observation_fragment,
 )
-from app.evidence_first_contracts import freeze_criterion_catalog
+from app.evidence_first_contracts import EVIDENCE_ELEMENT_TAGGING_INSTRUCTIONS, freeze_criterion_catalog
 from app.evidence_first_managed import (
     EvidenceShadowDisabledError,
     ManagedEvidenceUnitExtractor,
     require_evidence_shadow_enabled,
 )
 from app.model_execution import content_hash
+from app.privilege_evidence_batches import _structured_request
 from app.workflow_specs import MATTER_DEFINITION_EVIDENCE_SHADOW_SPEC
 
 
@@ -32,7 +33,7 @@ def _hash(value: str) -> str:
     return value * 64
 
 
-def _context(document_context: DocumentEvidenceContext | None = None):
+def _context(document_context: DocumentEvidenceContext | None = None, *, tagged: bool = False):
     source_text = (
         "Alpha evidence belongs to the first paragraph.\n\n"
         "Beta evidence belongs to the second paragraph.\n\n"
@@ -45,6 +46,10 @@ def _context(document_context: DocumentEvidenceContext | None = None):
                 "criterion_key": "draft_contracts_and_documents",
                 "display_label": "Draft contracts and documents",
                 "instruction_text": review_guidance,
+                "elements": [{
+                    "element_key": "drafting_activity", "label": "Drafting activity",
+                    "kind": "REQUIREMENT", "guidance_quote": review_guidance,
+                }] if tagged else [],
             }
         ]
     )
@@ -58,8 +63,8 @@ def _context(document_context: DocumentEvidenceContext | None = None):
     binding = AnalysisRoleBinding(
         role_key="evidence_extraction",
         skill_definition_version_id=skill_version_id,
-        provider="google",
-        model_key="google:gemini-3.5-flash-lite",
+        provider="openai" if tagged else "google",
+        model_key="openai:gpt-6-luna" if tagged else "google:gemini-3.5-flash-lite",
         prompt_hash=_hash("2"),
         application_schema_hash=_hash("3"),
         provider_schema_hash=_hash("4"),
@@ -111,6 +116,9 @@ def _context(document_context: DocumentEvidenceContext | None = None):
     )
     skill_version = SimpleNamespace(
         id=skill_version_id,
+        instructions="Extract cited facts.",
+        model_key="matter-definition-evidence-extraction",
+        cache_policy={},
         input_schema_key="matter_definition_evidence_extraction_input_v2",
         output_schema_key="matter_definition_evidence_extraction_output_v1",
         limits={"max_requests": 1, "max_output_tokens": 8_000, "max_output_retries": 0},
@@ -118,8 +126,10 @@ def _context(document_context: DocumentEvidenceContext | None = None):
     return plan, source_text, review_guidance, catalog, workflow, step, skill_version
 
 
-def test_managed_extractor_uses_pinned_skill_and_normalizes_unit_output() -> None:
-    plan, source_text, review_guidance, catalog, workflow, step, skill_version = _context()
+@pytest.mark.parametrize("tagged", [False, True])
+def test_managed_extractor_uses_pinned_skill_and_normalizes_unit_output(tagged: bool) -> None:
+    plan, source_text, review_guidance, catalog, workflow, step, skill_version = _context(tagged=tagged)
+    model = plan.role_bindings[0].model_key
     unit = plan.extraction_units[0]
     paragraph_id = unit.segments[0].paragraph_id
     captured: dict = {}
@@ -131,6 +141,7 @@ def test_managed_extractor_uses_pinned_skill_and_normalizes_unit_output() -> Non
             "observations": [
                 {
                     "criterion_key": "draft_contracts_and_documents",
+                    **({"element_key": "drafting_activity"} if tagged else {}),
                     "signal_type": "NEAR_MISS",
                     "fact": "The source unit discusses drafting a contract.",
                     "primary_citation_id": paragraph_id,
@@ -159,7 +170,7 @@ def test_managed_extractor_uses_pinned_skill_and_normalizes_unit_output() -> Non
         source_text=source_text,
         source_artifact_id=plan.source_artifact_id,
         source_content_hash=plan.source_content_hash,
-        resolved_model="google:gemini-3.5-flash-lite",
+        resolved_model=model,
         skill_runner=skill_runner,
         invocation_id_loader=lambda _db, _skill_run_id: (invocation_id,),
     )
@@ -171,7 +182,15 @@ def test_managed_extractor_uses_pinned_skill_and_normalizes_unit_output() -> Non
     assert result.adjustments[0].code == "DUPLICATE_CITATIONS_REMOVED"
     assert captured["skill_version"] is skill_version
     assert captured["scope_id"] == plan.matter_document_id
-    assert captured["model"] == "google:gemini-3.5-flash-lite"
+    assert captured["model"] == model
+    assert result.observations[0].element_key == ("drafting_activity" if tagged else None)
+    batch = _structured_request(
+        SimpleNamespace(skill_version=skill_version, model_settings={}), extractor, plan, unit, run_id="batch-test",
+    )
+    assert batch.output_schema == captured["output_schema"]
+    assert batch.dynamic_input == captured["dynamic_input"]
+    assert captured["additional_instructions"] == (EVIDENCE_ELEMENT_TAGGING_INSTRUCTIONS if tagged else None)
+    assert (batch.instruction_layers[-1].content == EVIDENCE_ELEMENT_TAGGING_INSTRUCTIONS) is tagged
     assert captured["dynamic_input"]["source_unit"]["unit_id"] == unit.unit_id
     assert captured["dynamic_input"]["metadata_evidence"] == []
     assert captured["dynamic_input"]["source_unit"]["text"].startswith(paragraph_id)
@@ -181,7 +200,8 @@ def test_managed_extractor_uses_pinned_skill_and_normalizes_unit_output() -> Non
     assert captured["rate_limit_policy"].input_tokens_per_minute == (
         get_settings().definition_assessment_evidence_extraction_input_tokens_per_minute
     )
-    candidate_schema = captured["output_schema"]["$defs"]["EvidenceObservationCandidate"]
+    candidate = "ElementTaggedEvidenceObservationCandidate" if tagged else "EvidenceObservationCandidate"
+    candidate_schema = captured["output_schema"]["$defs"][candidate]
     assert candidate_schema["properties"]["criterion_key"]["enum"] == sorted(catalog.criterion_keys())
 
 

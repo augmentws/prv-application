@@ -30,6 +30,8 @@ from app.evidence_first_artifacts import (
     build_evidence_evaluation_plan,
 )
 from app.evidence_first_contracts import (
+    EVIDENCE_ELEMENT_TAGGING_INSTRUCTIONS,
+    ElementTaggedEvidenceExtractionOutput,
     EvidenceExtractionOutput,
     FrozenCriterionCatalog,
     criterion_catalog_from_retrieval_plan,
@@ -91,15 +93,19 @@ def uses_privilege_family_evidence_context(mode: object) -> bool:
     return False
 
 
+def _frozen_evidence_stage(configuration_snapshot: dict[str, Any], *, stage: str) -> dict[str, Any]:
+    orchestration = configuration_snapshot.get("evidence_first_orchestration")
+    stages = orchestration.get("stages") if isinstance(orchestration, dict) else None
+    value = stages.get(stage) if isinstance(stages, dict) else None
+    return value if isinstance(value, dict) else {}
+
+
 def frozen_evidence_stage_model(
     configuration_snapshot: dict[str, Any],
     *,
     stage: str,
 ) -> str | None:
-    orchestration = configuration_snapshot.get("evidence_first_orchestration")
-    stages = orchestration.get("stages") if isinstance(orchestration, dict) else None
-    frozen_stage = stages.get(stage) if isinstance(stages, dict) else None
-    model = frozen_stage.get("resolved_model") if isinstance(frozen_stage, dict) else None
+    model = _frozen_evidence_stage(configuration_snapshot, stage=stage).get("resolved_model")
     return model if isinstance(model, str) and model.strip() else None
 
 
@@ -200,19 +206,24 @@ def _analysis_role_binding(
     *,
     resolved_model: str,
     model_settings: dict[str, Any] | None = None,
+    element_tagging: bool = False,
 ) -> AnalysisRoleBinding:
     identity = external_model_identity(resolved_model)
     if identity is None:
         raise ValueError("Evidence shadow requires an explicitly resolved provider:model identity")
     provider, _provider_model = identity
-    application_schema = EvidenceExtractionOutput.model_json_schema()
+    schema_type = ElementTaggedEvidenceExtractionOutput if element_tagging else EvidenceExtractionOutput
+    application_schema = schema_type.model_json_schema()
+    prompt = skill_version.instructions
+    if element_tagging:
+        prompt = f"{prompt}\n\n{EVIDENCE_ELEMENT_TAGGING_INSTRUCTIONS}"
     admitted_schema = provider_output_schema(application_schema, provider=provider)
     return AnalysisRoleBinding(
         role_key="evidence_extraction",
         skill_definition_version_id=skill_version.id,
         provider=provider,
         model_key=resolved_model,
-        prompt_hash=content_hash(skill_version.instructions),
+        prompt_hash=content_hash(prompt),
         application_schema_hash=content_hash(application_schema),
         provider_schema_hash=content_hash(admitted_schema),
         model_settings_hash=content_hash(
@@ -324,13 +335,22 @@ def prepare_evidence_shadow_launch(
     retrieval_plan = assessment.configuration_snapshot.get("retrieval_plan")
     if not isinstance(retrieval_plan, dict):
         raise TypeError("Assessment does not contain a frozen retrieval plan")
-    catalog = criterion_catalog_from_retrieval_plan(retrieval_plan)
-    resolved = resolve_workflow_skill_bindings(
-        db,
-        workflow_key=MATTER_DEFINITION_EVIDENCE_SHADOW_SPEC.key,
-        tenant_id=matter.client.tenant_id,
-    )
-    _binding, _definition, skill_version = resolved["evidence_extraction"]
+    catalog = criterion_catalog_from_retrieval_plan(retrieval_plan, review_guidance=revision.content_markdown)
+    pinned_stage = _frozen_evidence_stage(assessment.configuration_snapshot, stage="EXTRACTION")
+    resolved_snapshot = pinned_stage.get("binding_snapshot")
+    pinned_binding = (resolved_snapshot or {}).get("evidence_extraction")
+    if pinned_binding:
+        skill_version = db.get(SkillDefinitionVersion, uuid.UUID(pinned_binding["skill_definition_version_id"]))
+        if skill_version is None or str(skill_version.skill_definition_id) != pinned_binding["skill_definition_id"]:
+            raise ValueError("Pinned evidence extraction skill version is unavailable")
+    else:
+        resolved = resolve_workflow_skill_bindings(
+            db,
+            workflow_key=MATTER_DEFINITION_EVIDENCE_SHADOW_SPEC.key,
+            tenant_id=matter.client.tenant_id,
+        )
+        _binding, _definition, skill_version = resolved["evidence_extraction"]
+        resolved_snapshot = binding_snapshot(resolved)
     frozen_model = frozen_evidence_stage_model(
         assessment.configuration_snapshot,
         stage="EXTRACTION",
@@ -353,6 +373,7 @@ def prepare_evidence_shadow_launch(
         skill_version,
         resolved_model=resolved_model,
         model_settings=model_settings,
+        element_tagging=catalog.version == "criterion-catalog-v2",
     )
     selected_ids = _selected_document_ids(
         db,
@@ -468,7 +489,7 @@ def prepare_evidence_shadow_launch(
         skill_version=skill_version,
         resolved_model=resolved_model,
         model_settings=model_settings,
-        binding_snapshot=binding_snapshot(resolved),
+        binding_snapshot=resolved_snapshot,
         documents=tuple(prepared),
         launch_key=launch_key,
     )

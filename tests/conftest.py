@@ -26,6 +26,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.config import get_settings
 from app.database import Base, get_db
 from app.main import app
 from app.models import PasswordCredential, Tenant, User
@@ -106,6 +107,27 @@ def client() -> TestClient:
     with TestClient(app) as test_client:
         yield test_client
     app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def mcp_client(monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> TestClient:
+    settings = get_settings().model_copy(update={"mcp_enabled": True, "mcp_allowed_hosts": ["testserver"]})
+    monkeypatch.setattr("app.main.get_settings", lambda: settings)
+    return request.getfixturevalue("client")
+
+
+def call_mcp_tool(client: TestClient, token: str, tool_name: str, **arguments) -> dict:
+    response = client.post(
+        "/mcp",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/json, text/event-stream",
+            "Mcp-Protocol-Version": "2025-11-25",
+        },
+        json={"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool_name, "arguments": arguments}},
+    )
+    assert response.status_code == 200, response.text
+    return response.json()["result"]
 
 
 @pytest.fixture

@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
-from conftest import TestingSessionLocal
+from conftest import TestingSessionLocal, call_mcp_tool
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
@@ -892,13 +892,77 @@ def test_openai_decisions_batch_run_requires_api_key_before_fan_out(
     assert "OPENAI_API_KEY" in response.text
 
 
-def test_whole_matter_question_answering_uses_native_input_manifest(
-    client: TestClient,
+def test_mcp_queues_batch_analysis_once_and_returns_the_durable_run(
+    mcp_client: TestClient,
     root_token: str,
     root_admin,
     db: Session,
     monkeypatch,
 ) -> None:
+    client = mcp_client
+    _bootstrap_skills(db, root_admin)
+    _, token, matter_id = create_tenant_context(client, root_token)
+    add_documents(matter_id, root_admin.id, count=2)
+    batch = client.post(
+        f"/v1/matters/{matter_id}/review-batches",
+        headers=auth(token),
+        json={"name": "MCP analysis", "selection_type": "ALL_MATTER"},
+    )
+    assert batch.status_code == 202, batch.text
+    task = _create_published_task(client, token, matter_id)
+    args = {"matter_id": matter_id, "task_id": task["id"], "batch_id": batch.json()["id"]}
+
+    enqueued = []
+    monkeypatch.setattr(
+        "app.analysis_task_batch.enqueue_analysis_task_batch",
+        lambda _db, workflow_id, run_id: enqueued.append((workflow_id, run_id)),
+    )
+    invalid = call_mcp_tool(client, token, "start_analysis_task_run", **args, idempotency_key="  ")
+    assert invalid["isError"]
+    queued = call_mcp_tool(client, token, "start_analysis_task_run", **args, idempotency_key="batch-launch")
+    receipt = queued["structuredContent"]
+    run_id = receipt["run_id"]
+    assert receipt == {
+        "run_id": run_id,
+        "status": "QUEUED",
+        "matter_id": matter_id,
+        "task_id": task["id"],
+        "task_type": "QUESTION_ANSWERING",
+        "task_version_id": task["version"]["id"],
+        "scope_type": "REVIEW_BATCH",
+        "scope_id": args["batch_id"],
+    }
+    persisted = db.get(ReviewBatchRun, uuid.UUID(run_id))
+    assert persisted is not None
+    assert enqueued == [(persisted.dbos_workflow_id, str(persisted.workflow_run_record_id))]
+    assert persisted.result_policy == "ISOLATED"
+    progress = call_mcp_tool(
+        client, token, "list_analysis_task_runs", matter_id=matter_id, task_id=task["id"], run_id=run_id
+    )["structuredContent"]
+    assert progress["runs"][0]["status"] == "QUEUED"
+    assert progress["runs"][0]["progress_total"] == 2
+
+    reused = call_mcp_tool(
+        client, token, "start_analysis_task_run", matter_id=matter_id, task_id=task["id"], idempotency_key="batch-launch"
+    )
+    assert reused["isError"] and "different Analysis Task launch" in reused["content"][0]["text"]
+    persisted.status = "COMPLETED"
+    db.commit()
+    replayed = call_mcp_tool(client, token, "start_analysis_task_run", **args, idempotency_key=" batch-launch ")
+    assert replayed["structuredContent"] == {**receipt, "status": "COMPLETED"}
+    assert len(enqueued) == 1
+
+
+@pytest.mark.parametrize("via_mcp", [False, True], ids=["rest", "mcp"])
+def test_whole_matter_question_answering_uses_native_input_manifest(
+    mcp_client: TestClient,
+    root_token: str,
+    root_admin,
+    db: Session,
+    monkeypatch,
+    via_mcp: bool,
+) -> None:
+    client = mcp_client
     _bootstrap_skills(db, root_admin)
     _, token, matter_id = create_tenant_context(client, root_token)
     document_ids = add_documents(matter_id, root_admin.id, count=2)
@@ -978,15 +1042,32 @@ def test_whole_matter_question_answering_uses_native_input_manifest(
     monkeypatch.setattr("app.analysis_input_manifests.copy_workflow_artifact_content", copy)
 
     path = f"/v1/matters/{matter_id}/analysis-tasks/{task['id']}/question-answering-runs"
-    response = client.post(path, headers=auth(token), json={"idempotency_key": "whole-question-run"})
-    assert response.status_code == 202, response.text
-    run = response.json()
+    if via_mcp:
+        args = {"matter_id": matter_id, "task_id": task["id"], "idempotency_key": "whole-question-run"}
+        queued = call_mcp_tool(client, token, "start_analysis_task_run", **args)
+        receipt = queued["structuredContent"]
+        assert receipt["status"] == "QUEUED"
+        assert receipt["task_version_id"] == task["version"]["id"]
+        assert call_mcp_tool(client, token, "start_analysis_task_run", **args)["structuredContent"] == receipt
+        row = db.get(ReviewBatchRun, uuid.UUID(receipt["run_id"]))
+        assert row is not None
+        run = {
+            "id": receipt["run_id"],
+            "review_batch_id": row.review_batch_id,
+            "scope_type": receipt["scope_type"],
+            "scope_id": receipt["scope_id"],
+            "analysis_input_manifest_id": str(row.analysis_input_manifest_id),
+        }
+    else:
+        response = client.post(path, headers=auth(token), json={"idempotency_key": "whole-question-run"})
+        assert response.status_code == 202, response.text
+        run = response.json()
+        duplicate = client.post(path, headers=auth(token), json={"idempotency_key": "whole-question-run"})
+        assert duplicate.status_code == 202
+        assert duplicate.json()["id"] == run["id"]
     assert run["review_batch_id"] is None
     assert (run["scope_type"], run["scope_id"]) == ("MATTER", matter_id)
     assert run["analysis_input_manifest_id"] is not None
-    duplicate = client.post(path, headers=auth(token), json={"idempotency_key": "whole-question-run"})
-    assert duplicate.status_code == 202
-    assert duplicate.json()["id"] == run["id"]
     execution = client.get(
         f"/v1/jobs/ANALYSIS_TASK_BATCH_RUN/{run['id']}/execution",
         headers=auth(token),

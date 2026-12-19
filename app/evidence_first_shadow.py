@@ -18,7 +18,6 @@ from app.artifact_gateway import (
 from app.evidence_first_artifacts import (
     ANALYSIS_EVALUATION_PLAN_SCHEMA_VERSION,
     ANALYSIS_OBSERVATION_FRAGMENT_SCHEMA_VERSION,
-    ANALYSIS_OBSERVATIONS_SCHEMA_VERSION,
     CompactedEvidenceObservations,
     EvidenceEvaluationPlan,
     EvidenceExtractionUnitPlan,
@@ -26,6 +25,7 @@ from app.evidence_first_artifacts import (
     compact_observation_results,
     compacted_observations_bytes,
     compacted_observations_derivation_key,
+    compacted_observations_schema_version,
     evaluation_plan_bytes,
     load_observation_fragment_bytes,
     observation_fragment_attempt_derivation_key,
@@ -211,7 +211,7 @@ class WorkflowEvidenceShadowArtifactRepository:
         existing = self._find_exact_existing(
             plan,
             artifact_type=ArtifactType.ANALYSIS_OBSERVATIONS,
-            schema_version=ANALYSIS_OBSERVATIONS_SCHEMA_VERSION,
+            schema_version=compacted_observations_schema_version(result),
             derivation_key=derivation_key,
             content=content,
         )
