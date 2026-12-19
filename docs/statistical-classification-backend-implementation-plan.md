@@ -964,9 +964,9 @@ results can deliberately feed a later snapshot.
 Run:
 
 ```text
-pipenv run ruff check .
-pipenv run pytest
-pipenv run alembic check
+uv run ruff check .
+uv run pytest
+uv run alembic check
 ```
 
 Exit when operators can diagnose, reconcile, retry, cancel, activate, roll

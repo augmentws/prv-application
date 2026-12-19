@@ -673,12 +673,12 @@ adjudication batch without exporting and reimporting document lists.
 
 ### Required commands
 
-Use Pipenv for Python commands:
+Use uv for Python commands:
 
 ```text
-pipenv run alembic upgrade head
-pipenv run pytest tests/test_analysis_result_comparisons.py
-pipenv run python scripts/export_openapi.py
+uv run alembic upgrade head
+uv run pytest tests/test_analysis_result_comparisons.py
+uv run python scripts/export_openapi.py
 ```
 
 Then regenerate and verify the web client:

@@ -75,4 +75,4 @@ the affected processes after changing them. Do not change queue concurrency on o
 consistent configuration across the DBOS application.
 
 Docker Compose passes all Q&A orchestration and provider throttle settings through from `.env`. Local processes
-started with Pipenv read the same names directly from `.env`.
+started with uv read the same names directly from `.env`.

@@ -1,12 +1,12 @@
 # Scripts
 
 This directory contains maintenance commands, data-import utilities, local
-preprocessing tools, and developer harnesses. Run commands from the repository
-root so that `.env`, the application packages, and generated contracts resolve
-consistently. Python commands must run through Pipenv:
+preprocessing tools, and developer harnesses. Run the examples from the
+repository root with uv. Omit `--env-file .env` if you supply the variables
+through your shell.
 
 ```bash
-pipenv run python -m scripts.<module> --help
+uv run --env-file .env python -m scripts.<module> --help
 ```
 
 Review a command's scope before running it against shared data. Commands that
@@ -50,8 +50,8 @@ contains collection-item custodian relationships that Core matter documents do
 not yet contain:
 
 ```bash
-pipenv run python -m scripts.backfill_matter_document_custodians
-pipenv run python -m scripts.backfill_matter_document_custodians --batch-size 500
+uv run --env-file .env python -m scripts.backfill_matter_document_custodians
+uv run --env-file .env python -m scripts.backfill_matter_document_custodians --batch-size 500
 ```
 
 The command reads the Artifact database and adds missing
@@ -66,8 +66,8 @@ dry-run mode.
 Inspect what the cleanup policy would remove:
 
 ```bash
-pipenv run python -m scripts.cleanup_search_indexes
-pipenv run python -m scripts.cleanup_search_indexes \
+uv run --env-file .env python -m scripts.cleanup_search_indexes
+uv run --env-file .env python -m scripts.cleanup_search_indexes \
   --matter-id 3e1be7f2-c84d-4cca-bfa5-ebae033b0d08
 ```
 
@@ -78,7 +78,7 @@ active index generation.
 Apply the displayed policy only after reviewing the plan:
 
 ```bash
-pipenv run python -m scripts.cleanup_search_indexes \
+uv run --env-file .env python -m scripts.cleanup_search_indexes \
   --matter-id 3e1be7f2-c84d-4cca-bfa5-ebae033b0d08 \
   --execute
 ```
@@ -101,7 +101,7 @@ Start with validation only:
 export PVR_BATCH_IMPORT_EMAIL="reviewer@example.com"
 export PVR_BATCH_IMPORT_PASSWORD="local development password"
 
-pipenv run python -m scripts.batch_coding_import \
+uv run --env-file .env python -m scripts.batch_coding_import \
   --source ./reviewer-coding.csv \
   --matter-id 3e1be7f2-c84d-4cca-bfa5-ebae033b0d08 \
   --batch-id 9be866d8-a6ee-4db8-8f64-cbf8798db340 \
@@ -145,7 +145,7 @@ The dataset importer supports these adapters:
 Inspect a source without uploading it:
 
 ```bash
-pipenv run python -m scripts.import_client jeb-bush-inventory \
+uv run --env-file .env python -m scripts.import_client jeb-bush-inventory \
   --source /data/JBush/inventory.csv \
   --limit 100 \
   --dry-run
@@ -167,8 +167,8 @@ behavior, normalization rules, idempotency, credentials, and full examples.
 ### Extract EML attachments
 
 ```bash
-pipenv run python -m scripts.extract_eml_attachments /data/JBush/eml
-pipenv run python -m scripts.extract_eml_attachments /data/JBush/eml \
+uv run --env-file .env python -m scripts.extract_eml_attachments /data/JBush/eml
+uv run --env-file .env python -m scripts.extract_eml_attachments /data/JBush/eml \
   --inventory /data/JBush/inventory.csv
 ```
 
@@ -190,7 +190,7 @@ error produces a nonzero exit status.
 Run this after creating an EML attachment inventory:
 
 ```bash
-pipenv run python -m scripts.extract_inventory_text \
+uv run --env-file .env python -m scripts.extract_inventory_text \
   /data/JBush/inventory.csv \
   --workers 4
 ```
@@ -227,7 +227,7 @@ status.
 Export aggregate execution diagnostics without model calls or database writes:
 
 ```bash
-pipenv run python -m scripts.assessment_model_baseline \
+uv run --env-file .env python -m scripts.assessment_model_baseline \
   --assessment-id 4a1622f2-7859-474c-a9db-0b9dbe548f47 \
   --output /tmp/assessment-model-baseline.json
 ```
@@ -242,7 +242,7 @@ totals remain available.
 Freeze a representative corpus from a completed assessment:
 
 ```bash
-pipenv run python -m scripts.build_assessment_replay_corpus \
+uv run --env-file .env python -m scripts.build_assessment_replay_corpus \
   --assessment-id 4a1622f2-7859-474c-a9db-0b9dbe548f47 \
   --target-size 24 \
   --output /tmp/assessment-replay-corpus.json
@@ -256,7 +256,7 @@ hash covers the entire frozen contract and every case.
 Run the exact frozen direct/map-reduce contract against one candidate model:
 
 ```bash
-pipenv run python -m scripts.run_assessment_replay \
+uv run --env-file .env python -m scripts.run_assessment_replay \
   --corpus /tmp/assessment-replay-corpus.json \
   --extraction-model google:gemini-3.5-flash-lite \
   --adjudication-model google:gemini-3.7-flash \
@@ -273,7 +273,7 @@ former 20,000-token limit; the override is recorded in the report and does not m
 Verify all protected references and hashes without calling a model:
 
 ```bash
-pipenv run python -m scripts.run_assessment_replay \
+uv run --env-file .env python -m scripts.run_assessment_replay \
   --corpus /tmp/assessment-replay-corpus.json \
   --verify-only \
   --output /tmp/assessment-replay-verification.json
@@ -282,7 +282,7 @@ pipenv run python -m scripts.run_assessment_replay \
 Exercise the evidence-first observation contract against one selected source window:
 
 ```bash
-pipenv run python -m scripts.run_evidence_extraction_conformance \
+uv run --env-file .env python -m scripts.run_evidence_extraction_conformance \
   --corpus /tmp/assessment-replay-corpus.json \
   --case-id 1bd2cea7-9b40-4155-9486-0247be7f799e \
   --window-ordinal 2 \
@@ -303,7 +303,7 @@ Build production-shaped plans for explicit documents from an existing assessment
 database state:
 
 ```bash
-pipenv run python -m scripts.run_evidence_shadow \
+uv run --env-file .env python -m scripts.run_evidence_shadow \
   --actor-user-id <root-or-tenant-admin-user-id> \
   --assessment-id 4a1622f2-7859-474c-a9db-0b9dbe548f47 \
   --document-id 1bd2cea7-9b40-4155-9486-0247be7f799e \
@@ -330,7 +330,7 @@ After an extraction shadow has produced an `ANALYSIS_OBSERVATIONS` artifact, bui
 plan without rereading source text or calling a model:
 
 ```bash
-pipenv run python -m scripts.run_evidence_adjudication_shadow \
+uv run --env-file .env python -m scripts.run_evidence_adjudication_shadow \
   --actor-user-id <root-or-tenant-admin-user-id> \
   --assessment-id 4a1622f2-7859-474c-a9db-0b9dbe548f47 \
   --observations-artifact-id <analysis-observations-artifact-id> \
@@ -372,7 +372,7 @@ remain non-authoritative and cannot be projected into the assessment or coding b
 After the deterministic compatibility result is complete, the optional narrative stage can be planned separately:
 
 ```bash
-pipenv run python -m scripts.run_evidence_narrative_shadow \
+uv run --env-file .env python -m scripts.run_evidence_narrative_shadow \
   --actor-user-id <root-or-tenant-admin-user-id> \
   --assessment-id 4a1622f2-7859-474c-a9db-0b9dbe548f47 \
   --compatibility-artifact-id <analysis-compatibility-result-artifact-id> \
@@ -396,7 +396,7 @@ authorization. Apply artifact migration `0020_narrative_projection` before execu
 Reconcile the selected assessment population into one operator-facing outcome summary without making model calls:
 
 ```bash
-pipenv run python -m scripts.build_evidence_outcome_manifest \
+uv run --env-file .env python -m scripts.build_evidence_outcome_manifest \
   --actor-user-id <root-or-tenant-admin-user-id> \
   --assessment-id 4a1622f2-7859-474c-a9db-0b9dbe548f47 \
   --output /tmp/evidence-outcome-manifest.json
@@ -413,7 +413,7 @@ selects the deterministic compatibility artifact as `READY_WITH_FALLBACK`, and a
 Run a complete read-only evidence-first shadow document after single-window conformance succeeds:
 
 ```bash
-pipenv run python -m scripts.run_evidence_document_conformance \
+uv run --env-file .env python -m scripts.run_evidence_document_conformance \
   --corpus /tmp/assessment-replay-corpus.json \
   --case-id 1bd2cea7-9b40-4155-9486-0247be7f799e \
   --extraction-model google:gemini-3.5-flash-lite \
@@ -435,7 +435,7 @@ Use `--model` as a shortcut when both roles intentionally use the same model.
 Repeat a fixed cohort to measure output stability rather than relying on one successful run:
 
 ```bash
-pipenv run python -m scripts.run_evidence_conformance_cohort \
+uv run --env-file .env python -m scripts.run_evidence_conformance_cohort \
   --corpus /tmp/assessment-replay-corpus.json \
   --case-id 19b1194c-1ca7-4e9e-9a94-35f48f116944 \
   --case-id 1bd2cea7-9b40-4155-9486-0247be7f799e \
@@ -464,7 +464,7 @@ Compare one completed repeat with the frozen direct baseline artifacts without c
 assessment:
 
 ```bash
-pipenv run python -m scripts.compare_evidence_conformance \
+uv run --env-file .env python -m scripts.compare_evidence_conformance \
   --corpus /tmp/assessment-replay-corpus.json \
   --report-directory /tmp/evidence-cohort-runs \
   --repeat 1 \
@@ -481,7 +481,7 @@ counts, and differences—not source text or complete direct baseline output.
 After a definition assessment reaches a terminal status, inspect every failed document without making model calls:
 
 ```bash
-pipenv run python -m scripts.focused_assessment_repair_test \
+uv run --env-file .env python -m scripts.focused_assessment_repair_test \
   --assessment-id b72ca17d-e307-49cb-9729-318802abebd1 \
   --output /tmp/assessment-focused-repair-plan.json
 ```
@@ -498,7 +498,7 @@ uses the complete frozen failure set; `--allow-running` is available for read-on
 ### Regenerate the OpenAPI contract
 
 ```bash
-pipenv run python -m scripts.export_openapi
+uv run --env-file .env python -m scripts.export_openapi
 cd web
 pnpm generate:api
 ```
@@ -515,7 +515,7 @@ request JSONL plus a manifest from source JSONL records shaped as
 `{"id": ..., "text": ...}`:
 
 ```bash
-pipenv run python -m scripts.voyage_embedding_harness prepare \
+uv run --env-file .env python -m scripts.voyage_embedding_harness prepare \
   source.jsonl requests.jsonl manifest.jsonl \
   --max-inputs 256
 ```
@@ -523,7 +523,7 @@ pipenv run python -m scripts.voyage_embedding_harness prepare \
 Resolve unordered provider output back to source IDs:
 
 ```bash
-pipenv run python -m scripts.voyage_embedding_harness resolve \
+uv run --env-file .env python -m scripts.voyage_embedding_harness resolve \
   output.jsonl manifest.jsonl resolved.jsonl
 ```
 
@@ -535,12 +535,12 @@ Provider commands require `EMBEDDING_PROVIDER=voyage_api`,
 `VOYAGE_API_KEY` in `.env`:
 
 ```bash
-pipenv run python -m scripts.voyage_embedding_harness submit requests.jsonl \
+uv run --env-file .env python -m scripts.voyage_embedding_harness submit requests.jsonl \
   --metadata purpose=diagnostic
-pipenv run python -m scripts.voyage_embedding_harness status VOYAGE_BATCH_ID
-pipenv run python -m scripts.voyage_embedding_harness wait \
+uv run --env-file .env python -m scripts.voyage_embedding_harness status VOYAGE_BATCH_ID
+uv run --env-file .env python -m scripts.voyage_embedding_harness wait \
   VOYAGE_BATCH_ID output.jsonl
-pipenv run python -m scripts.voyage_embedding_harness cancel VOYAGE_BATCH_ID
+uv run --env-file .env python -m scripts.voyage_embedding_harness cancel VOYAGE_BATCH_ID
 ```
 
 `submit` uploads a file and creates a billable external batch. `wait` polls to
@@ -572,7 +572,7 @@ entry points:
 
 When adding a new runnable script, add it to the command index and give it a
 section with its inputs, outputs, side effects, prerequisites, safe/dry-run
-path, and Pipenv invocation. When adding an internal module or adapter, add it
+path, and uv invocation. When adding an internal module or adapter, add it
 to the internal-module table and update the dataset import guide if its behavior
 is user-visible.
 
@@ -581,7 +581,7 @@ is user-visible.
 For an active assessment whose older polling queue is delaying recovery, enqueue idempotent checks on the existing worker's separate status/finalization queues. This command never starts a worker, resubmits provider batches, resets the assessment, or forces its evidence step complete. The restarted worker must already have the partial-result recovery code. Preview recorded expired/cancelled batches without writing:
 
 ```bash
-pipenv run python -m scripts.recover_privilege_evidence_batches --assessment-id ASSESSMENT_UUID
+uv run --env-file .env python -m scripts.recover_privilege_evidence_batches --assessment-id ASSESSMENT_UUID
 ```
 
 Add `--snapshot /path/to/provider-snapshot.json` to include expired, cancelled, or cancelling batches missing from stale application statuses. Snapshot assessment identity is validated, and all batch queries remain scoped to that assessment. Add `--execute` to enqueue the checks. Stable workflow IDs prevent duplicate admission, and completed recovery checkpoints are skipped. The worker rechecks provider status, waits for cancelling batches to become terminal, imports successful outputs, and retries only unsuccessful units through the pinned model's standard API. Application cancellation prevents recovery. The original workflow still owns document completion, the family merge, and the evidence stage's terminal projection. No schema migration or manual database patch is required; the execute command writes ordinary durable queue records.

@@ -1,4 +1,56 @@
+[project]
+name = "prv-application"
+version = "0.0.0"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "sqlalchemy",
+    "alembic",
+    "psycopg[binary]",
+    "pydantic-settings",
+    "pyjwt",
+    "pwdlib[argon2]",
+    "email-validator",
+    "boto3",
+    "python-multipart",
+    "httpx",
+    "mcp==2.2.0",
+    "dbos",
+    "pydantic-ai[dbos]",
+    "pyarrow",
+    "scikit-learn==1.9.1",
+    "umap-learn",
+    "sentence-transformers==5.2.2",
+    "torch==2.14.0",
+    "transformers==4.57.6",
+    "regex",
+    "jsonschema",
+    "tiktoken",
+    "typesafe-sdk==0.7.1",
+]
+
+[dependency-groups]
+dev = [
+    "pytest",
+    "ruff",
+]
+
+[tool.uv]
+package = false
+
+# Keep Linux server and CI installs free of CUDA runtime dependencies.
+[tool.uv.sources]
+torch = { index = "pytorch-cpu", marker = "sys_platform == 'linux'" }
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
 [tool.ruff]
+# Preserve the previous Ruff default until Python 3.11 lint cleanup.
+target-version = "py310"
 line-length = 120
 
 [tool.ruff.lint]

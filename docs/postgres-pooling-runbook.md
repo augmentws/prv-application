@@ -16,7 +16,7 @@ The worker entry point selects its worker profile before importing the shared
 database engine. For a local foreground worker, the operator command remains:
 
 ```bash
-pipenv run python -m app.workflow_worker
+uv run python -m app.workflow_worker
 ```
 
 Use `WORKER_DATABASE_POOL_SIZE` to override the default persistent worker pool;
@@ -48,14 +48,14 @@ and overflow use.
 Capture one snapshot:
 
 ```bash
-pipenv run python -m scripts.check_postgres_pool_health
+uv run --env-file .env python -m scripts.check_postgres_pool_health
 ```
 
 Monitor a 30-minute load and fail the command if the direct-PostgreSQL
 acceptance thresholds are exceeded:
 
 ```bash
-pipenv run python -m scripts.check_postgres_pool_health \
+uv run --env-file .env python -m scripts.check_postgres_pool_health \
   --watch-seconds 1800 \
   --interval-seconds 5 \
   --max-utilization 0.8 \

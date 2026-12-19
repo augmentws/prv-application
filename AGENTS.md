@@ -23,7 +23,7 @@ Use:
 - FastAPI
 - SQLAlchemy
 - Alembic
-- Pipenv
+- uv
 - PostgreSQL
 - Docker Compose
 
@@ -33,7 +33,7 @@ restart; diagnostics and tests must use direct, bounded commands instead.
 
 After every implementation, explicitly state whether a database migration or
 other database update is required. When one is required, name the migration and
-provide the exact Pipenv command to apply it. Do not leave database deployment
+provide the exact uv command to apply it. Do not leave database deployment
 steps implicit in a general implementation summary.
 
 The local Core PostgreSQL database is named `pvr-core`. The Artifact Service uses the independent `pvr-artifact` database and its own Alembic configuration, even in embedded mode.
@@ -322,21 +322,21 @@ Priv-View Blue is the default primary/action color. Priv-View Gold is the princi
 
 ## Testing and Verification
 
-This repository uses Pipenv. All user-facing Bash commands and command suggestions must invoke project tools through `pipenv run` (for example, `pipenv run pytest` or `pipenv run alembic upgrade head`). Direct `.venv/bin/...` commands may be used internally only when repository guidance specifically requires an explicit virtual-environment executable, and must not be presented as the normal user workflow.
+This repository uses uv. All user-facing Bash commands and command suggestions must invoke project tools through `uv run` (for example, `uv run pytest` or `uv run alembic upgrade head`). Direct `.venv/bin/...` commands may be used internally only when repository guidance specifically requires an explicit virtual-environment executable, and must not be presented as the normal user workflow.
 
 Run checks appropriate to every change.
 
 For backend work, normally run:
 
 ```text
-pipenv run ruff check .
-pipenv run pytest
-pipenv run alembic check
+uv run ruff check .
+uv run pytest
+uv run alembic check
 ```
 
 Migration changes must also be exercised through upgrade and downgrade paths against an appropriate database. Keep bootstrap behavior idempotent.
 
-When a migration check targets a temporary database, verify `current_database()` before running a downgrade. Invoke the virtual-environment Alembic executable directly with an explicit `DATABASE_URL`; do not rely on `pipenv run` for this override because Pipenv loads the repository `.env` and can redirect the command to the development database.
+When a migration check targets a temporary database, verify `current_database()` before running a downgrade. Invoke the virtual-environment Alembic executable directly with an explicit `DATABASE_URL`; avoid loading the development `.env` when targeting a temporary database.
 
 ## User Documentation
 
@@ -354,11 +354,11 @@ Typical backend startup:
 
 ```text
 cp .env.example .env
-pipenv install --dev
+uv sync --locked
 docker compose up -d postgres
-pipenv run alembic upgrade head
-pipenv run python -m app.bootstrap
-pipenv run uvicorn app.main:app --reload
+uv run alembic upgrade head
+uv run python -m app.bootstrap
+uv run uvicorn app.main:app --reload
 ```
 
 ## Change Discipline

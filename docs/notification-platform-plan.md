@@ -778,7 +778,7 @@ preference, and destination tables may ship in later migrations when their featu
 The implementation handoff must name the actual migration file and provide the exact command:
 
 ```bash
-pipenv run alembic upgrade head
+uv run alembic upgrade head
 ```
 
 No data backfill is required for the first release. Existing agent lifecycle events and completed jobs are not

@@ -5,8 +5,11 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-COPY Pipfile Pipfile.lock ./
-RUN pip install --no-cache-dir pipenv && pipenv install --system --deploy
+COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /usr/local/bin/uv
+ENV UV_PROJECT_ENVIRONMENT=/opt/venv
+COPY pyproject.toml uv.lock ./
+RUN uv sync --locked --no-dev --no-cache
+ENV PATH="/opt/venv/bin:${PATH}"
 
 COPY . .
 

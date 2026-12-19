@@ -1,5 +1,7 @@
 # Dataset Import Client
 
+Run commands from the repository root. The examples load local settings from `.env`. Omit `--env-file .env` if you supply the variables through your shell.
+
 This package preprocesses local datasets and uploads them through the Priv-View Core API. It never writes directly to the Core database, Artifact database, or object store.
 
 ## Design
@@ -22,33 +24,33 @@ Malformed email headers do not stop an import. Before upload, the importer repla
 ## Inspect without uploading
 
 ```bash
-pipenv run python -m scripts.import_client athome4-loadfile \
+uv run --env-file .env python -m scripts.import_client athome4-loadfile \
   --source /Volumes/WorkingData/trec/athome4_loadfile.csv \
   --dry-run
 
-pipenv run python -m scripts.import_client enron-csv \
+uv run --env-file .env python -m scripts.import_client enron-csv \
   --source ../enron/top.csv \
   --dry-run
 
-pipenv run python -m scripts.import_client edrm-enron-v2 \
+uv run --env-file .env python -m scripts.import_client edrm-enron-v2 \
   --source /Volumes/WorkingData/Ediscovery/enron/edrmv2 \
   --dry-run \
   --limit 100
 
-pipenv run python -m scripts.import_client emc2 \
+uv run --env-file .env python -m scripts.import_client emc2 \
   --source ../EMC-2 \
   --dry-run
 
-pipenv run python -m scripts.import_client jeb-bush-inventory \
+uv run --env-file .env python -m scripts.import_client jeb-bush-inventory \
   --source /Volumes/WorkingData/JBush/inventory.csv \
   --dry-run \
   --limit 100
 
-pipenv run python -m scripts.import_client industrydocuments \
+uv run --env-file .env python -m scripts.import_client industrydocuments \
   --source /Volumes/WorkingData/Ediscovery/San_Francisco_Walgreens_Litigation_Documents/San_Francisco_Walgreens_Litigation_Documents.csv \
   --dry-run
 
-pipenv run python -m scripts.import_client industrydocuments \
+uv run --env-file .env python -m scripts.import_client industrydocuments \
   --source /Volumes/WorkingData/Ediscovery/San_Francisco_Walgreens_Litigation_Documents/San_Francisco_Walgreens_Litigation_Documents_1.csv \
   --dry-run
 ```
@@ -60,7 +62,7 @@ record types. For example, this scans the full Insys folder but counts or upload
 only rows mapped to `EMAIL`:
 
 ```bash
-pipenv run python -m scripts.import_client industrydocuments \
+uv run --env-file .env python -m scripts.import_client industrydocuments \
   --source /Volumes/WorkingData/Ediscovery/Insys_Litigation_Documents \
   --include-record-type EMAIL \
   --dry-run
@@ -78,7 +80,7 @@ the following excludes legacy Excel and macro-enabled Excel documents while
 retaining PDFs and other OCR records:
 
 ```bash
-pipenv run python -m scripts.import_client industrydocuments \
+uv run --env-file .env python -m scripts.import_client industrydocuments \
   --source /Volumes/WorkingData/Ediscovery/Insys_Litigation_Documents \
   --exclude-mime-type 'application/vnd.ms-excel*' \
   --dry-run
@@ -118,35 +120,35 @@ export PVR_IMPORT_CLIENT_ID="client UUID"
 export PVR_IMPORT_EMAIL="admin@example.com"
 export PVR_IMPORT_PASSWORD="local development password"
 
-pipenv run python -m scripts.import_client athome4-loadfile \
+uv run --env-file .env python -m scripts.import_client athome4-loadfile \
   --source /Volumes/WorkingData/trec/athome4_loadfile.csv \
   --collection-name "TREC Athome4" \
   --workers 8 \
   --continue-on-error
 
-pipenv run python -m scripts.import_client enron-csv \
+uv run --env-file .env python -m scripts.import_client enron-csv \
   --source ../enron/enron.csv \
   --collection-name "Enron sample"
 
-pipenv run python -m scripts.import_client edrm-enron-v2 \
+uv run --env-file .env python -m scripts.import_client edrm-enron-v2 \
   --source /Volumes/WorkingData/Ediscovery/enron/edrmv2 \
   --collection-name "EDRM Enron v2" \
   --workers 8 \
   --continue-on-error
 
-pipenv run python -m scripts.import_client jeb-bush-inventory \
+uv run --env-file .env python -m scripts.import_client jeb-bush-inventory \
   --source /Volumes/WorkingData/JBush/inventory.csv \
   --collection-name "Jeb Bush Emails" \
   --workers 8 \
   --continue-on-error
 
-pipenv run python -m scripts.import_client industrydocuments \
+uv run --env-file .env python -m scripts.import_client industrydocuments \
   --source /Volumes/WorkingData/Ediscovery/San_Francisco_Walgreens_Litigation_Documents/San_Francisco_Walgreens_Litigation_Documents.csv \
   --collection-name "San Francisco Walgreens Litigation Documents" \
   --workers 8 \
   --continue-on-error
 
-pipenv run python -m scripts.import_client industrydocuments \
+uv run --env-file .env python -m scripts.import_client industrydocuments \
   --source /Volumes/WorkingData/Ediscovery/Insys_Litigation_Documents \
   --collection-name "Insys Litigation Documents" \
   --exclude-mime-type 'application/vnd.ms-excel*' \
@@ -174,7 +176,7 @@ from reproducibly sampled whole families that contain no `0` or `1` Topic 304
 coding:
 
 ```bash
-pipenv run python -m scripts.trec_matter_publish \
+uv run --env-file .env python -m scripts.trec_matter_publish \
   --source /path/to/qrel_leg_int_2010_doc_post.txt \
   --topic 304 \
   --matter-id "matter UUID" \
@@ -201,7 +203,7 @@ Validate the Topic 304 coding against the ready batch without changing reviewer
 coding:
 
 ```bash
-pipenv run python -m scripts.trec_qrels_import \
+uv run --env-file .env python -m scripts.trec_qrels_import \
   --source /path/to/qrel_leg_int_2010_doc_post.txt \
   --topic 304 \
   --matter-id "matter UUID" \
@@ -214,7 +216,7 @@ pipenv run python -m scripts.trec_qrels_import \
 Import the judgments as the authenticated user's canonical reviewer coding:
 
 ```bash
-pipenv run python -m scripts.trec_qrels_import \
+uv run --env-file .env python -m scripts.trec_qrels_import \
   --source /path/to/qrel_leg_int_2010_doc_post.txt \
   --topic 304 \
   --matter-id "matter UUID" \

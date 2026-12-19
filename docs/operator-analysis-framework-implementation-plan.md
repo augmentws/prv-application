@@ -74,7 +74,7 @@ Repository constraints apply throughout:
 - No background worker may be started, restarted, or stopped by implementation tooling.
   Use bounded test commands. The user controls live worker startup and restart.
 - Each implementation must state whether migrations are required and, when applicable,
-  give the actual migration names and exact Pipenv deployment commands.
+  give the actual migration names and exact uv deployment commands.
 
 ## 3. Target architecture and authority
 

@@ -595,16 +595,16 @@ launch ── prepare ── plan waves ─┬─ wave 1: extract (parallel) ─
 | Search: rebuildable projection, versioned names behind aliases, no raw DSL from callers, matter-keyed advisory lock, user updates prioritized | Covered in the search projection section above. |
 | Agent runtime: code-owned model and tool registries, managed skills, DBOS durability | The three skills are bootstrapped managed skills bound through `WorkflowSkillBinding`. Workflows are code-owned. No tenant-defined code. |
 | Authorization: code-owned permissions, roles and scoped grants, enforced in the backend; catalog changes are audited | New `fact.*` and `entity.*` permissions added to the code-owned manifest with system-role assignments. Every endpoint checks permissions, with backend tests. UI visibility is not relied on. |
-| Every persistent change has an Alembic migration, with upgrade and downgrade exercised; each implementation states whether a migration is required, naming it with the exact `pipenv run` command | One Core migration per slice that changes the schema. Each slice summary names the migration and gives `pipenv run alembic upgrade head`. The export job's Artifact type may need an Artifact migration, checked in slice 2. |
+| Every persistent change has an Alembic migration, with upgrade and downgrade exercised; each implementation states whether a migration is required, naming it with the exact `uv run` command | One Core migration per slice that changes the schema. Each slice summary names the migration and gives `uv run alembic upgrade head`. The export job's Artifact type may need an Artifact migration, checked in slice 2. |
 | OpenAPI is the contract; the frontend uses Orval-generated clients | Regenerate after each API slice. Generated output is never edited by hand. |
 | Frontend stack and styling: TanStack Table, shadcn/ui, semantic tokens, WCAG 2.2 AA | Status colors use the existing semantic tokens (`confirmed`, `rejected`, `agent`, `human`, `conflict`). **The timeline and histogram are built from existing primitives. If a charting library is needed, I'll ask first.** |
 | User documentation is part of the definition of done for every user-facing feature | Docs ship **with each user-facing slice**, not at the end: slice 1 task authoring, slice 6 the Facts and Entities tabs, slice 7 timeline and export. Help-topic links and the glossary are updated in the same slices. |
-| Workspace rule: never start, restart or background a worker | I will not start the DBOS worker. Workflow tests run inline with DBOS disabled, as review batches already do. Any end-to-end run against a live worker is yours to start, and I'll give you the `pipenv run …` command. |
+| Workspace rule: never start, restart or background a worker | I will not start the DBOS worker. Workflow tests run inline with DBOS disabled, as review batches already do. Any end-to-end run against a live worker is yours to start, and I'll give you the `uv run …` command. |
 
 ## Delivery slices
 
 Each slice ends with:
-- `pipenv run ruff check .`, `pipenv run pytest` and `pipenv run alembic check`;
+- `uv run ruff check .`, `uv run pytest` and `uv run alembic check`;
 - for migrations, an upgrade and downgrade against a temporary database, after verifying `current_database()`,
   using the virtualenv Alembic with an explicit `DATABASE_URL`;
 - where the slice includes UI: frontend type-check, lint, unit tests, production build, the relevant Playwright

@@ -276,13 +276,18 @@ def test_privilege_batch_and_realtime_use_recommendation_pin_with_older_evidence
     frozen = launcher.freeze_privilege_adjudication_configuration(db, tenant_id=old_plan.tenant_id)
     assert frozen == {"binding_snapshot": snapshot, "resolved_model": pinned_model}
 
+    criteria = [{
+        "criterion_key": "attorney_client_privilege",
+        "display_label": "Attorney-client privilege",
+        "instruction_text": "Identify confidential requests for legal advice.",
+    }]
     assessment = SimpleNamespace(
         id=assessment_id,
         matter_id=old_plan.matter_id,
         matter_definition_revision_id=old_plan.guidance_revision_id,
         definition_content_hash=old_plan.guidance_content_hash,
         configuration_snapshot={
-            "retrieval_plan": {},
+            "retrieval_plan": {"criteria": criteria},
             "evidence_first_orchestration": {"stages": {"ADJUDICATION": {
                 "configuration_hash": content_hash({"binding_snapshot": snapshot, "resolved_model": old_model}),
             }}},
@@ -303,17 +308,12 @@ def test_privilege_batch_and_realtime_use_recommendation_pin_with_older_evidence
         User: SimpleNamespace(id=uuid.uuid4()),
     }
     db.get.side_effect = lambda model, _id: records[model]
-    catalog = freeze_criterion_catalog([{
-        "criterion_key": "attorney_client_privilege",
-        "display_label": "Attorney-client privilege",
-        "instruction_text": "Identify confidential requests for legal advice.",
-    }])
+    catalog = freeze_criterion_catalog(criteria)
     extraction_plan = _evaluation_plan(old_plan, observations)
     extraction_plan.guidance_revision_id = old_plan.guidance_revision_id
     extraction_plan.guidance_content_hash = old_plan.guidance_content_hash
     extraction_plan.criterion_catalog_hash = catalog.catalog_hash
     monkeypatch.setattr(launcher, "_require_shadow_operator", lambda user, **_kwargs: user)
-    monkeypatch.setattr(launcher, "criterion_catalog_from_retrieval_plan", lambda _plan: catalog)
     monkeypatch.setattr(launcher, "get_workflow_artifact_reference", lambda **_kwargs: reference)
     monkeypatch.setattr(launcher, "find_workflow_artifact_reference", lambda **_kwargs: reference)
     monkeypatch.setattr(launcher, "_copy_verified_artifact", lambda *_args, **_kwargs: b"")
