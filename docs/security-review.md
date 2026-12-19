@@ -23,7 +23,7 @@ Swept across all Python modules with pattern searches for raw SQL construction, 
 Not covered:
 
 - Line-by-line review of all roughly 195 Python modules and all frontend components
-- Dependency vulnerability audit (`pipenv check` / `pip-audit`, `pnpm audit`)
+- Dependency vulnerability audit (`pip-audit`, `pnpm audit`)
 - Dynamic testing or penetration testing against a running stack
 
 ## Summary

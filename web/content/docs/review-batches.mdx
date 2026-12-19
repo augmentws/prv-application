@@ -151,7 +151,7 @@ Validate the complete file and batch membership without changing reviewer coding
 
 ```bash
 export PVR_BATCH_IMPORT_PASSWORD="reviewer password"
-pipenv run python -m scripts.batch_coding_import \
+uv run --env-file .env python -m scripts.batch_coding_import \
   --source ./reviewer-coding.csv \
   --matter-id "matter UUID" \
   --batch-id "batch UUID" \

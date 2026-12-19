@@ -13,7 +13,7 @@ description: Draft reviewer guidance, reconcile it with matter metadata through 
 - Provider/model request and estimated-input-token limits must be configured conservatively for the quota assigned to that provider project. The application defaults target the Gemini developer free tier.
 - The DBOS workflow worker must be running for agent turns to execute.
 
-After upgrading an existing installation, rerun `pipenv run python -m app.bootstrap` once to provision the standard agent if it does not already exist.
+After upgrading an existing installation, rerun `uv run python -m app.bootstrap` once to provision the standard agent if it does not already exist.
 
 ## Add the source guidance
 

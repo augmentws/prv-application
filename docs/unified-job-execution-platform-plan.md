@@ -947,8 +947,8 @@ payloads.
   projection without deleting `WorkflowRun` history.
 - Alert on state/progress mismatches before switching UI reads.
 - Never migrate more than one high-volume job family in the same release.
-- Run Alembic through Pipenv in all operator instructions, for example
-  `pipenv run alembic upgrade head`.
+- Run Alembic through uv in all operator instructions, for example
+  `uv run alembic upgrade head`.
 - Document worker restart and reconciliation procedures before enabling an
   adapter in production.
 

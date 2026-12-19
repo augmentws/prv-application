@@ -22,7 +22,7 @@ Do not commit passwords or access credentials.
 From the repository root, run an adapter by its identifier:
 
 ```bash
-pipenv run python -m scripts.import_client enron-csv
+uv run --env-file .env python -m scripts.import_client enron-csv
 ```
 
 `enron-csv` is the adapter name, not the collection name. Collection names may contain spaces because the importer targets a collection by its ID from configuration.
@@ -35,7 +35,7 @@ The included dataset adapters are:
 Use the importer's command help to see adapter-specific source arguments and dry-run options:
 
 ```bash
-pipenv run python -m scripts.import_client --help
+uv run --env-file .env python -m scripts.import_client --help
 ```
 
 ## What the base importer handles

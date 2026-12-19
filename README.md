@@ -27,25 +27,41 @@ Document metadata values remain phase two. Client-level artifact collections and
 
 ## Local setup
 
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run
+commands from the repository root. The project uses Python 3.11. CI and Docker
+use uv 0.13.13. Linux installs use the CPU build of PyTorch.
+
+If you already have a local setup, keep your existing `.env` and skip the copy
+step. Stop services using the old environment before switching. To preserve it,
+rename the existing `.venv` before running `uv sync --locked`. By default, sync
+removes packages outside the lockfile.
+
+Service settings read `.env` directly. For scripts that read environment variables
+from the shell, use `uv run --env-file .env` or export the variables yourself.
+Run tests with `uv run --locked pytest` without loading development credentials.
+
+Use `uv add` or `uv add --dev` to change dependencies. Commit `pyproject.toml`
+and `uv.lock` together.
+
 ```bash
 cp .env.example .env
-pipenv install --dev
+uv sync --locked
 docker compose up -d postgres minio
-pipenv run alembic upgrade head
-pipenv run alembic -c artifact_alembic.ini upgrade head
-pipenv run python -m app.bootstrap
-pipenv run uvicorn app.main:app --reload
+uv run alembic upgrade head
+uv run alembic -c artifact_alembic.ini upgrade head
+uv run python -m app.bootstrap
+uv run uvicorn app.main:app --reload
 ```
 
 Maintenance, import, preprocessing, and developer commands are cataloged in
 [`scripts/README.md`](scripts/README.md). The guide documents every runnable
 script and internal importer module, including inputs, side effects, dry-run or
-idempotency behavior, prerequisites, and Pipenv examples.
+idempotency behavior, prerequisites, and uv examples.
 
 Start the durable workflow worker in another terminal before creating matter document-import jobs:
 
 ```bash
-pipenv run python -m app.workflow_worker
+uv run python -m app.workflow_worker
 ```
 
 Keep that terminal open while jobs run. It reports worker startup, model loading,
@@ -59,7 +75,7 @@ DBOS stores its workflow state in the `dbos` schema of `pvr-core`. The applicati
 
 The root tenant is the system administration tenant and cannot contain clients, matters, or collections, so bootstrap does not provision artifact storage for it. Subtenants get their storage when they are created through the API.
 
-Set a unique `JWT_SECRET` and change the bootstrap password in `.env` before running the bootstrap command. Bootstrap is idempotent for the configured root tenant, administrator, standard agents, and code-owned managed skills. Existing installations must rerun `pipenv run python -m app.bootstrap` after updating code-owned skill instructions or limits; restarting only the API or workflow worker does not publish a new persisted skill version. Bootstrap preserves explicitly configured resources while publishing changed standard definitions and updating their workflow bindings.
+Set a unique `JWT_SECRET` and change the bootstrap password in `.env` before running the bootstrap command. Bootstrap is idempotent for the configured root tenant, administrator, standard agents, and code-owned managed skills. Existing installations must rerun `uv run python -m app.bootstrap` after updating code-owned skill instructions or limits; restarting only the API or workflow worker does not publish a new persisted skill version. Bootstrap preserves explicitly configured resources while publishing changed standard definitions and updating their workflow bindings.
 
 To run the standard agent through Google AI Studio, set `AGENT_DEFAULT_MODEL` to a `google:<model-id>` value and provide `GOOGLE_API_KEY`. The Core API and workflow worker must be restarted after changing their environment.
 
@@ -78,7 +94,7 @@ By default, `ARTIFACT_MODE=embedded` mounts the Artifact Service routes in the C
 To run the same Artifact Service as a separate process, set `ARTIFACT_MODE=remote` on Core, point `ARTIFACT_BASE_URL` at the service, and start:
 
 ```bash
-pipenv run uvicorn artifact_service.main:app --host 127.0.0.1 --port 8001
+uv run uvicorn artifact_service.main:app --host 127.0.0.1 --port 8001
 ```
 
 The Core API then proxies Artifact requests and supplies a short-lived, scope-limited delegation token. The standalone service never accepts a Core user access token directly. For the containerized split deployment, run `docker compose --profile split up --build`; Core listens on port 8000, Artifact on port 8001, OpenSearch on port 9200, and the workflow worker runs alongside them.
@@ -98,7 +114,7 @@ EMBEDDING_DEVICE=auto
 ```
 
 The locked dependency versions are intentionally compatible with the trusted
-remote model implementation. Run `pipenv sync --dev` after pulling dependency
+remote model implementation. Run `uv sync --locked` after pulling dependency
 changes, then restart the workflow worker so it loads the updated libraries.
 
 `EMBEDDING_MODEL`, `EMBEDDING_MODEL_REVISION`, dimensions, device, normalization, and batch limits are environment settings. Production deployments should pin a reviewed model revision when `EMBEDDING_TRUST_REMOTE_CODE=true`.
@@ -106,7 +122,7 @@ changes, then restart the workflow worker so it loads the updated libraries.
 To run the service as a separate process, configure Core and the workflow worker with `EMBEDDING_MODE=remote`, set the same model and dimensions on both sides, and start:
 
 ```bash
-pipenv run uvicorn embedding_service.main:app --host 127.0.0.1 --port 8002
+uv run uvicorn embedding_service.main:app --host 127.0.0.1 --port 8002
 ```
 
 The standalone API requires `Authorization: Bearer <EMBEDDING_SERVICE_TOKEN>`. Its `POST /v1/embeddings` endpoint accepts a list of document or query strings; `GET /v1/models/current` reports the configured model and whether it is loaded. The service has no database and never stores source text or vectors.
@@ -336,8 +352,8 @@ The OpenAPI-driven Python importer lives in [`scripts/import_client`](scripts/im
 Inspect a dataset without changing server state:
 
 ```bash
-pipenv run python -m scripts.import_client enron-csv --source ../enron/top.csv --dry-run
-pipenv run python -m scripts.import_client emc2 --source ../EMC-2 --dry-run
+uv run --env-file .env python -m scripts.import_client enron-csv --source ../enron/top.csv --dry-run
+uv run --env-file .env python -m scripts.import_client emc2 --source ../EMC-2 --dry-run
 ```
 
 ## Checks
@@ -346,8 +362,8 @@ Q&A workflow and provider throttling, including multi-worker behavior, is docume
 [`docs/question-answering-throttling.md`](docs/question-answering-throttling.md).
 
 ```bash
-pipenv run ruff check .
-pipenv run pytest
-pipenv run alembic check
-pipenv run alembic -c artifact_alembic.ini check
+uv run ruff check .
+uv run pytest
+uv run alembic check
+uv run alembic -c artifact_alembic.ini check
 ```

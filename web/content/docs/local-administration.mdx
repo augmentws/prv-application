@@ -23,12 +23,12 @@ From the repository root:
 
 ```bash
 cp .env.example .env
-pipenv install --dev
+uv sync --locked
 docker compose up -d
-pipenv run alembic upgrade head
-pipenv run alembic -c artifact_alembic.ini upgrade head
-pipenv run python -m app.bootstrap
-pipenv run uvicorn app.main:app --reload
+uv run alembic upgrade head
+uv run alembic -c artifact_alembic.ini upgrade head
+uv run python -m app.bootstrap
+uv run uvicorn app.main:app --reload
 ```
 
 ## Start the web application

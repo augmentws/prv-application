@@ -21,7 +21,7 @@ Open `http://127.0.0.1:3000`. The browser communicates only with the Next.js BFF
 From the repository root:
 
 ```bash
-pipenv run python -m scripts.export_openapi
+uv run --env-file .env python -m scripts.export_openapi
 ```
 
 Then from this directory:

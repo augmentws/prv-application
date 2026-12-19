@@ -513,5 +513,5 @@ Implementation requires Core Alembic migration
 constraints, foreign keys, indexes, and legacy baseline. Apply it with:
 
 ```bash
-pipenv run alembic upgrade head
+uv run alembic upgrade head
 ```
