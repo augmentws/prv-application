@@ -9,6 +9,7 @@ spec:
     metadata:
       labels: {app: web}
     spec:
+      enableServiceLinks: false
       containers:
         - name: web
           image: priv-view-web:kind

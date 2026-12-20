@@ -10,6 +10,7 @@ spec:
     metadata:
       labels: {app: workflow-worker}
     spec:
+      enableServiceLinks: false
       containers:
         - name: workflow-worker
           image: priv-view-backend:kind

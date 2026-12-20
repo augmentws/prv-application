@@ -10,6 +10,7 @@ spec:
     metadata:
       labels: {app: core-api}
     spec:
+      enableServiceLinks: false
       containers:
         - name: core-api
           image: priv-view-backend:kind
