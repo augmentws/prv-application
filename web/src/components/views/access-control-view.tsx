@@ -5,6 +5,7 @@ import { Archive, KeyRound, LoaderCircle, Plus, ShieldCheck, Trash2, UserRound, 
 import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 
+import { UserCredentialsDialog } from "@/components/forms/user-credentials-dialog";
 import { CreateUserDialog, type CreateUserValues } from "@/components/forms/create-user-dialog";
 import { PageHeader } from "@/components/page-header";
 import { QueryError, TableLoading } from "@/components/query-state";
@@ -240,6 +241,13 @@ export function AccessControlView() {
 }
 
 function UsersPanel({ users, onCreate }: { users: UserRead[]; onCreate: (values: CreateUserValues) => Promise<void> }) {
+  const { user, tenant } = useWorkspace();
+  function canEdit(target: UserRead) {
+    if (target.is_superuser && !user.is_superuser) return false;
+    if (tenant.is_root && target.tenant_role === "ADMIN" && user.tenant_role !== "ADMIN") return false;
+    return tenant.status === "ACTIVE";
+  }
+
   return (
     <Card>
       <CardHeader className="flex-row items-start justify-between gap-4">
@@ -249,15 +257,21 @@ function UsersPanel({ users, onCreate }: { users: UserRead[]; onCreate: (values:
       <CardContent>
         <div className="overflow-hidden rounded-lg border">
           <Table>
-            <TableHeader><TableRow><TableHead>User</TableHead><TableHead>Legacy access</TableHead><TableHead>Status</TableHead><TableHead>Added</TableHead></TableRow></TableHeader>
+            <TableHeader><TableRow><TableHead>User</TableHead><TableHead>Legacy access</TableHead><TableHead>Status</TableHead><TableHead>Added</TableHead><TableHead>Account actions</TableHead></TableRow></TableHeader>
             <TableBody>{users.length ? users.map((tenantUser) => (
               <TableRow key={tenantUser.id}>
                 <TableCell><p className="font-semibold">{tenantUser.display_name}</p><p className="text-xs text-muted-foreground">{tenantUser.email}</p></TableCell>
                 <TableCell><Badge>{tenantUser.tenant_role === "ADMIN" ? "Administrator" : "RBAC"}</Badge></TableCell>
                 <TableCell><StatusBadge status={tenantUser.status} /></TableCell>
                 <TableCell><span className="text-muted-foreground">{formatDate(tenantUser.created_at)}</span></TableCell>
+                <TableCell>
+                  {canEdit(tenantUser) && <div className="flex flex-wrap gap-2">
+                    <UserCredentialsDialog user={tenantUser} action="email" isSelf={tenantUser.id === user.id} />
+                    <UserCredentialsDialog user={tenantUser} action="reset-password" isSelf={tenantUser.id === user.id} />
+                  </div>}
+                </TableCell>
               </TableRow>
-            )) : <TableRow><TableCell colSpan={4} className="h-32 text-center text-muted-foreground">No users are assigned to this tenant.</TableCell></TableRow>}</TableBody>
+            )) : <TableRow><TableCell colSpan={5} className="h-32 text-center text-muted-foreground">No users are assigned to this tenant.</TableCell></TableRow>}</TableBody>
           </Table>
         </div>
       </CardContent>

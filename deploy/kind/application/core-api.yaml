@@ -1,0 +1,41 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: core-api
+spec:
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: core-api}
+  template:
+    metadata:
+      labels: {app: core-api}
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: core-api
+          image: priv-view-backend:kind
+          imagePullPolicy: Never
+          command: [uvicorn, app.main:app, --host, 0.0.0.0, --port, "8000"]
+          envFrom:
+            - configMapRef: {name: app-config}
+            - secretRef: {name: app-credentials}
+            - secretRef: {name: service-credentials}
+          ports:
+            - {containerPort: 8000}
+          readinessProbe:
+            httpGet: {path: /health, port: 8000}
+          volumeMounts:
+            - {name: models, mountPath: /models}
+      volumes:
+        - name: models
+          persistentVolumeClaim: {claimName: embedding-models}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: core-api
+spec:
+  type: NodePort
+  selector: {app: core-api}
+  ports:
+    - {port: 8000, nodePort: 30080}

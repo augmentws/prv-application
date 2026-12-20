@@ -1,5 +1,7 @@
 import logging
+import os
 import threading
+from pathlib import Path
 
 from dbos import DBOS
 
@@ -14,6 +16,9 @@ def main() -> None:
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    ready_file = os.environ.get("WORKER_READY_FILE")
+    if ready_file:
+        Path(ready_file).unlink(missing_ok=True)
     configure_worker_database_profile()
     load_core_runtime_settings()
     settings = get_settings()
@@ -70,6 +75,8 @@ def main() -> None:
     )
 
     DBOS.launch()
+    if ready_file:
+        Path(ready_file).touch()
     logger.info("Workflow worker ready and waiting for jobs")
     threading.Event().wait()
 

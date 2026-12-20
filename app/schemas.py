@@ -121,6 +121,18 @@ class UserCreate(BaseModel):
     password: str = Field(min_length=12, max_length=1024)
 
 
+class UserEmailChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    email: EmailStr
+
+
+class UserPasswordReset(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    new_password: str = Field(min_length=12, max_length=1024, repr=False)
+
+
 class UserRead(ORMModel):
     id: uuid.UUID
     tenant_id: uuid.UUID

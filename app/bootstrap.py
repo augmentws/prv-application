@@ -225,11 +225,11 @@ def bootstrap_root() -> tuple[Tenant, User, bool]:
             existing_user = db.scalar(
                 select(User).where(
                     User.tenant_id == existing_root.id,
-                    User.normalized_email == normalize_email(settings.bootstrap_superuser_email),
+                    User.is_superuser.is_(True),
                 )
             )
             if existing_user is None:
-                raise RuntimeError("Root tenant already exists with a different bootstrap administrator")
+                raise RuntimeError("Root tenant already exists without a bootstrap super administrator")
             if ensure_standard_agents(db, existing_root, existing_user):
                 db.flush()
             if ensure_standard_assessment_skills(db, existing_root, existing_user):

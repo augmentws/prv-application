@@ -25,7 +25,64 @@ Application with a FastAPI Core API, independent Artifact and Embedding services
 
 Document metadata values remain phase two. Client-level artifact collections and uploads are implemented separately by the Artifact Service; matter documents reference those collection items.
 
-## Local setup
+## Run locally with kind
+
+The single-node `priv-view` cluster runs the web UI, Core API, DBOS worker,
+PostgreSQL, MinIO, and OpenSearch. Core and the worker use embedded Artifact, Classification
+and CPU Embedding implementations. Both processes share the downloaded model
+files. Each loads the model into its own memory on first use. Core and Artifact
+retain independent databases and migrations.
+
+Install Docker (or a Docker-compatible Colima VM), kind, kubectl and OpenSSL.
+Leave local ports 3000 and 8000 available. On macOS with Colima, start the
+dedicated profile and select it for the current shell:
+
+```bash
+colima start priv-view --activate=false --cpus 4 --memory 16 --disk 80
+export DOCKER_CONTEXT=colima-priv-view
+```
+
+From the repository root:
+
+```bash
+./scripts/kind-up
+export KUBECONFIG="$PWD/.cache/kind/kubeconfig"
+kubectl -n priv-view get pods,pvc
+```
+
+The first run downloads the container images and dependencies, creates
+persistent volumes, migrates both databases, and bootstraps the administrator.
+Rerun the same script after code or manifest changes. It rebuilds and loads
+the images, reapplies migrations and reuses the cluster credentials and data.
+
+Open [Priv-View](http://localhost:3000) and sign in as `admin@example.com`.
+Read the generated initial password locally. After an administrator changes the sign-in email or resets the password in **Access control → Users**, use the updated credentials. Subsequent deployments preserve those changes.
+
+```bash
+kubectl -n priv-view get secret bootstrap -o jsonpath='{.data.BOOTSTRAP_SUPERUSER_PASSWORD}' | openssl base64 -d -A
+echo
+```
+
+The [Core API documentation](http://localhost:8000/docs) includes the embedded
+Artifact routes. Both published ports bind to loopback. Downloading the
+embedding model on first use requires network access. Optional hosted agent
+runs require provider settings on both Core and the worker.
+
+For startup diagnostics:
+
+```bash
+kubectl -n priv-view get events --sort-by=.metadata.creationTimestamp
+kubectl -n priv-view logs job/migrate
+kubectl -n priv-view logs deployment/workflow-worker
+```
+
+`colima stop priv-view` pauses the VM and preserves the cluster volumes.
+To resume, start the same Colima profile and rerun `./scripts/kind-up`.
+For a clean reset, `kind delete cluster --name priv-view` deletes the cluster
+and its PostgreSQL data, MinIO objects, search indexes and model cache.
+Run that command with the same Docker context and project kubeconfig.
+
+## Local setup with Compose
 
 Install [uv](https://docs.astral.sh/uv/getting-started/installation/) and run
 commands from the repository root. The project uses Python 3.11. CI and Docker
@@ -190,6 +247,8 @@ Open `http://127.0.0.1:3000`. The UI supports login, tenant selection and creati
 | `GET` | `/v1/tenants` | Root tenant `ADMIN` | List tenants available to the root administrator |
 | `GET` | `/v1/tenants/{tenant_id}` | Root or matching tenant `ADMIN` | Read a tenant |
 | `POST` | `/v1/tenants/{tenant_id}/users` | Root or matching tenant `ADMIN` | Create a tenant `ADMIN` user |
+| `PATCH` | `/v1/tenants/{tenant_id}/users/{user_id}/email` | Tenant user management | Change the sign-in email and revoke sessions |
+| `POST` | `/v1/tenants/{tenant_id}/users/{user_id}/reset-password` | Tenant user management | Reset the password, clear lockout and revoke sessions |
 | `GET` | `/v1/tenants/{tenant_id}/users` | Root or matching tenant `ADMIN` | List tenant users |
 | `POST` | `/v1/tenants/{tenant_id}/clients` | Root or matching tenant `ADMIN` | Create a client |
 | `GET` | `/v1/tenants/{tenant_id}/clients` | Root or matching tenant `ADMIN` | List clients |

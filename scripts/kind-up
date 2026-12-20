@@ -1,0 +1,89 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+cluster=priv-view
+namespace=priv-view
+manifests=deploy/kind
+export KIND_EXPERIMENTAL_PROVIDER=docker
+export KUBECONFIG="$PWD/.cache/kind/kubeconfig"
+umask 077
+mkdir -p "$(dirname "$KUBECONFIG")"
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+k() { kubectl --context "kind-$cluster" --namespace "$namespace" "$@"; }
+
+docker info >/dev/null
+clusters=$(kind get clusters)
+if ! grep -Fxq "$cluster" <<<"$clusters"; then
+  kind create cluster --name "$cluster" --config "$manifests/cluster.yaml" --wait 5m
+else
+  kind export kubeconfig --name "$cluster"
+fi
+
+kubectl create namespace "$namespace" --dry-run=client -o yaml | k apply -f -
+if [[ -z $(k get secret app-credentials --ignore-not-found -o name) ]]; then
+  db_password=$(openssl rand -hex 24)
+  {
+    echo "POSTGRES_PASSWORD=$db_password"
+    echo "JWT_SECRET=$(openssl rand -hex 32)"
+    echo "ARTIFACT_STORAGE_SECRET_KEY=$(openssl rand -hex 32)"
+  } | k create secret generic app-credentials --from-env-file=/dev/stdin
+fi
+if [[ -z $(k get secret service-credentials --ignore-not-found -o name) ]]; then
+  {
+    for key in ARTIFACT_DELEGATION_SECRET EMBEDDING_SERVICE_TOKEN CLASSIFICATION_SERVICE_TOKEN; do
+      echo "$key=$(openssl rand -hex 32)"
+    done
+  } | k create secret generic service-credentials --from-env-file=/dev/stdin
+fi
+if [[ -z $(k get secret bootstrap --ignore-not-found -o name) ]]; then
+  printf 'BOOTSTRAP_SUPERUSER_PASSWORD=%s\n' "$(openssl rand -hex 16)" |
+    k create secret generic bootstrap --from-env-file=/dev/stdin
+fi
+
+k create configmap postgres-init --from-file=docker/postgres/init/ --dry-run=client -o yaml | k apply -f -
+minio_image=priv-view-minio:2025-06-13
+docker build -t "$minio_image" docker/minio
+kind load docker-image --name "$cluster" "$minio_image"
+k apply -f "$manifests/infra"
+
+# Content-derived tags roll pods only when the built image changes.
+build_image() {
+  local name=$1 context=$2 id
+  docker build -t "$name:kind" "$context" >&2
+  id=$(docker image inspect --format '{{.Id}}' "$name:kind")
+  tag=${id#sha256:}
+  tag=${tag:0:16}
+  docker tag "$name:kind" "$name:$tag"
+}
+build_image priv-view-backend .
+backend_tag=$tag
+build_image priv-view-web web
+web_tag=$tag
+kind load docker-image --name "$cluster" "priv-view-backend:$backend_tag" "priv-view-web:$web_tag"
+
+cp "$manifests/application/"*.yaml "$tmp/"
+cat >> "$tmp/kustomization.yaml" <<IMAGES
+images:
+  - {name: priv-view-backend, newTag: "$backend_tag"}
+  - {name: priv-view-web, newTag: "$web_tag"}
+IMAGES
+kubectl kustomize "$tmp" > "$tmp/rendered.yaml"
+
+for service in postgres minio opensearch; do
+  k rollout status deployment/"$service" --timeout=10m
+done
+k delete job migrate --ignore-not-found --wait=true
+k apply -f "$tmp/rendered.yaml" -l stage=config
+k apply -f "$tmp/rendered.yaml" -l stage=migrate
+if ! k wait --for=condition=complete job/migrate --timeout=5m; then
+  k logs job/migrate --all-containers
+  exit 1
+fi
+k apply -f "$tmp/rendered.yaml" -l 'stage!=migrate'
+for service in core-api workflow-worker web; do
+  k rollout status deployment/"$service" --timeout=10m
+done
+echo "Web: http://localhost:3000    Core API: http://localhost:8000/docs"

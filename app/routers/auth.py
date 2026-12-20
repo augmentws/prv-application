@@ -57,6 +57,7 @@ def login(payload: LoginRequest, db: Session = Depends(get_db), settings: Settin
             select(User)
             .where(User.normalized_email == normalize_email(str(payload.email)))
             .limit(2)
+            .with_for_update()
         )
     )
     # The database enforces global email uniqueness. Treat legacy ambiguous data as

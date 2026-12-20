@@ -1099,6 +1099,8 @@ export * from './trainerSpecification';
 export * from './trainingScopeSpecification';
 export * from './trainingScopeType';
 export * from './userCreate';
+export * from './userEmailChange';
+export * from './userPasswordReset';
 export * from './userRead';
 export * from './userReadStatus';
 export * from './userReadTenantRole';

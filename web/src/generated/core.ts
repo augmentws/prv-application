@@ -410,6 +410,8 @@ import type {
   TenantRead,
   TokenPair,
   UserCreate,
+  UserEmailChange,
+  UserPasswordReset,
   UserRead,
   WorkflowArtifactLineageRead,
   WorkflowArtifactRead,
@@ -3845,6 +3847,140 @@ const res = await fetch(getCreateTenantUserV1TenantsTenantIdUsersPostUrl(tenantI
 
   const data: createTenantUserV1TenantsTenantIdUsersPostResponse['data'] = body ? JSON.parse(body) : {}
   return { data, status: res.status, headers: res.headers } as createTenantUserV1TenantsTenantIdUsersPostResponse
+}
+
+
+
+export type changeUserEmailV1TenantsTenantIdUsersUserIdEmailPatchResponse200 = {
+  data: UserRead
+  status: 200
+}
+
+export type changeUserEmailV1TenantsTenantIdUsersUserIdEmailPatchResponse422 = {
+  data: HTTPValidationError
+  status: 422
+}
+
+export type changeUserEmailV1TenantsTenantIdUsersUserIdEmailPatchResponseSuccess = (changeUserEmailV1TenantsTenantIdUsersUserIdEmailPatchResponse200) & {
+  headers: Headers;
+};
+export type changeUserEmailV1TenantsTenantIdUsersUserIdEmailPatchResponseError = (changeUserEmailV1TenantsTenantIdUsersUserIdEmailPatchResponse422) & {
+  headers: Headers;
+};
+
+export type changeUserEmailV1TenantsTenantIdUsersUserIdEmailPatchResponse = (changeUserEmailV1TenantsTenantIdUsersUserIdEmailPatchResponseSuccess | changeUserEmailV1TenantsTenantIdUsersUserIdEmailPatchResponseError)
+
+export const getChangeUserEmailV1TenantsTenantIdUsersUserIdEmailPatchUrl = (tenantId: string,
+    userId: string,) => {
+
+
+
+
+  return `/api/core/v1/tenants/${tenantId}/users/${userId}/email`
+}
+
+/**
+ * @summary Change User Email
+ */
+export const changeUserEmailV1TenantsTenantIdUsersUserIdEmailPatch = async (tenantId: string,
+    userId: string,
+    userEmailChange: UserEmailChange, options?: RequestInit): Promise<changeUserEmailV1TenantsTenantIdUsersUserIdEmailPatchResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+const res = await fetch(getChangeUserEmailV1TenantsTenantIdUsersUserIdEmailPatchUrl(tenantId,userId),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(userEmailChange)
+  }
+)
+
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: changeUserEmailV1TenantsTenantIdUsersUserIdEmailPatchResponse['data'] = body ? JSON.parse(body) : {}
+  return { data, status: res.status, headers: res.headers } as changeUserEmailV1TenantsTenantIdUsersUserIdEmailPatchResponse
+}
+
+
+
+export type resetUserPasswordV1TenantsTenantIdUsersUserIdResetPasswordPostResponse204 = {
+  data: void
+  status: 204
+}
+
+export type resetUserPasswordV1TenantsTenantIdUsersUserIdResetPasswordPostResponse422 = {
+  data: HTTPValidationError
+  status: 422
+}
+
+export type resetUserPasswordV1TenantsTenantIdUsersUserIdResetPasswordPostResponseSuccess = (resetUserPasswordV1TenantsTenantIdUsersUserIdResetPasswordPostResponse204) & {
+  headers: Headers;
+};
+export type resetUserPasswordV1TenantsTenantIdUsersUserIdResetPasswordPostResponseError = (resetUserPasswordV1TenantsTenantIdUsersUserIdResetPasswordPostResponse422) & {
+  headers: Headers;
+};
+
+export type resetUserPasswordV1TenantsTenantIdUsersUserIdResetPasswordPostResponse = (resetUserPasswordV1TenantsTenantIdUsersUserIdResetPasswordPostResponseSuccess | resetUserPasswordV1TenantsTenantIdUsersUserIdResetPasswordPostResponseError)
+
+export const getResetUserPasswordV1TenantsTenantIdUsersUserIdResetPasswordPostUrl = (tenantId: string,
+    userId: string,) => {
+
+
+
+
+  return `/api/core/v1/tenants/${tenantId}/users/${userId}/reset-password`
+}
+
+/**
+ * @summary Reset User Password
+ */
+export const resetUserPasswordV1TenantsTenantIdUsersUserIdResetPasswordPost = async (tenantId: string,
+    userId: string,
+    userPasswordReset: UserPasswordReset, options?: RequestInit): Promise<resetUserPasswordV1TenantsTenantIdUsersUserIdResetPasswordPostResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+const res = await fetch(getResetUserPasswordV1TenantsTenantIdUsersUserIdResetPasswordPostUrl(tenantId,userId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(userPasswordReset)
+  }
+)
+
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: resetUserPasswordV1TenantsTenantIdUsersUserIdResetPasswordPostResponse['data'] = body ? JSON.parse(body) : undefined
+  return { data, status: res.status, headers: res.headers } as resetUserPasswordV1TenantsTenantIdUsersUserIdResetPasswordPostResponse
 }
 
 

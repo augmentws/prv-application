@@ -41,7 +41,7 @@ export default function LoginPage() {
           </div>
           <LoginForm />
           <p className="mt-8 border-t border-border pt-6 text-sm leading-6 text-muted-foreground">
-            Need access? Contact your tenant administrator.
+            Need access or a password reset? Contact your tenant administrator.
           </p>
         </div>
       </section>

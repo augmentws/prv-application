@@ -5,6 +5,19 @@ description: Start the current local development stack and understand the suppor
 
 This page is for administrators and developers running Priv-View locally.
 
+## Run the local kind cluster
+
+With Docker running, use `./scripts/kind-up` from the repository root.
+The repository README includes the 16 GiB Colima profile setup and the command
+to retrieve the initial password for `admin@example.com`. Open
+`http://localhost:3000` to sign in. Core exposes its API at
+`http://localhost:8000/docs`.
+
+Core and the durable workflow worker run Artifact operations, classification and embedding
+inference in their own processes. PostgreSQL, MinIO and OpenSearch run in the
+cluster. Their data survives pod restarts. Deleting the cluster removes its
+persistent data.
+
 ## Supporting services
 
 The Docker Compose configuration runs:

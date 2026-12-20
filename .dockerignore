@@ -8,3 +8,6 @@ __pycache__
 .ruff_cache
 web/node_modules
 web/.next
+.cache
+**/.env*
+web/.source
