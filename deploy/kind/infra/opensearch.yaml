@@ -1,0 +1,39 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: opensearch
+spec:
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: opensearch}
+  template:
+    metadata:
+      labels: {app: opensearch}
+    spec:
+      securityContext: {fsGroup: 1000}
+      containers:
+        - name: opensearch
+          image: opensearchproject/opensearch:3.8.0
+          env:
+            - {name: discovery.type, value: single-node}
+            - {name: DISABLE_SECURITY_PLUGIN, value: "true"}
+            - {name: DISABLE_INSTALL_DEMO_CONFIG, value: "true"}
+            - {name: OPENSEARCH_JAVA_OPTS, value: "-Xms1g -Xmx1g"}
+          ports:
+            - {containerPort: 9200}
+          readinessProbe:
+            httpGet: {path: /_cluster/health, port: 9200}
+          volumeMounts:
+            - {name: data, mountPath: /usr/share/opensearch/data}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: opensearch}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: opensearch
+spec:
+  selector: {app: opensearch}
+  ports:
+    - {port: 9200}

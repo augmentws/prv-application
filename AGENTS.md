@@ -350,6 +350,8 @@ For frontend work, run the configured type check, lint, unit/component tests, pr
 
 ## Local Development
 
+Run `./scripts/kind-up` from the repository root for local Kubernetes development. Core and the DBOS worker use embedded Artifact, Classification and Embedding implementations.
+
 Typical backend startup:
 
 ```text

@@ -3,7 +3,7 @@ import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -17,7 +17,7 @@ from app.dependencies import (
     get_principal,
     require_root_admin,
 )
-from app.models import AuthorizationGrant, PasswordCredential, Tenant, User
+from app.models import AuthorizationGrant, AuthSession, PasswordCredential, Tenant, User, utcnow
 from app.rbac_catalog import ensure_rbac_catalog
 from app.rbac_manifest import SYSTEM_ROLE_BY_KEY
 from app.schemas import (
@@ -25,6 +25,8 @@ from app.schemas import (
     TenantCreated,
     TenantRead,
     UserCreate,
+    UserEmailChange,
+    UserPasswordReset,
     UserRead,
     normalize_email,
 )
@@ -244,3 +246,78 @@ def create_tenant_user(
         db.rollback()
         raise conflict("A user with that email already exists") from exc
     return user
+
+
+def managed_user(
+    tenant_id: uuid.UUID,
+    user_id: uuid.UUID,
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> User:
+    if not legacy_or_can_manage_tenant(db, principal, tenant_id, "tenant.manage_users"):
+        raise HTTPException(status_code=403, detail="Permission required: tenant.manage_users")
+    user = db.scalar(
+        select(User).where(User.id == user_id, User.tenant_id == tenant_id)
+        .with_for_update().execution_options(populate_existing=True)
+    )
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found in this tenant")
+    if user.is_superuser and not principal.user.is_superuser:
+        raise HTTPException(status_code=403, detail="Super administrator required")
+    if user.tenant.is_root and user.tenant_role == "ADMIN" and not principal.is_root_admin:
+        raise HTTPException(status_code=403, detail="Root administrator required")
+    if user.tenant.status != "ACTIVE":
+        raise conflict("Tenant is not active")
+    return user
+
+
+def record_credential_change(db: Session, principal: Principal, user: User, action: str) -> None:
+    db.execute(
+        update(AuthSession)
+        .where(AuthSession.user_id == user.id, AuthSession.revoked_at.is_(None))
+        .values(revoked_at=utcnow())
+    )
+    record_audit(
+        db, tenant_id=user.tenant_id, actor_user_id=principal.user.id,
+        action=action, target_type="user", target_id=user.id,
+    )
+
+
+@router.patch("/{tenant_id}/users/{user_id}/email", response_model=UserRead)
+def change_user_email(
+    payload: UserEmailChange,
+    user: User = Depends(managed_user),
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> User:
+    email = str(payload.email)
+    if email == user.email:
+        return user
+    user.email = email
+    user.normalized_email = normalize_email(email)
+    try:
+        db.flush()
+    except IntegrityError as exc:
+        db.rollback()
+        raise conflict("A user with that email already exists") from exc
+    record_credential_change(db, principal, user, "tenant.user.email_changed")
+    db.commit()
+    return user
+
+
+@router.post("/{tenant_id}/users/{user_id}/reset-password", status_code=status.HTTP_204_NO_CONTENT)
+def reset_user_password(
+    payload: UserPasswordReset,
+    user: User = Depends(managed_user),
+    principal: Principal = Depends(get_principal),
+    db: Session = Depends(get_db),
+) -> None:
+    credential = user.password_credential
+    if credential is None:
+        raise conflict("User has no local password")
+    credential.password_hash = hash_password(payload.new_password)
+    credential.password_changed_at = utcnow()
+    credential.failed_attempt_count = 0
+    credential.locked_until = None
+    record_credential_change(db, principal, user, "tenant.user.password_reset")
+    db.commit()

@@ -84,10 +84,14 @@ async def http_exception_handler(_: Request, exc: HTTPException) -> JSONResponse
 
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
+    errors = exc.errors()
+    for error in errors:
+        if any(field in error["loc"] for field in ("password", "new_password", "refresh_token")):
+            error.pop("input", None)
     return JSONResponse(
         status_code=422,
         content=jsonable_encoder(
-            {"error": {"code": "validation_error", "message": "Request validation failed", "details": exc.errors()}}
+            {"error": {"code": "validation_error", "message": "Request validation failed", "details": errors}}
         ),
     )
 

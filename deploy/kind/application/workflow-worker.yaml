@@ -1,0 +1,31 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: workflow-worker
+spec:
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: workflow-worker}
+  template:
+    metadata:
+      labels: {app: workflow-worker}
+    spec:
+      containers:
+        - name: workflow-worker
+          image: priv-view-backend:kind
+          imagePullPolicy: Never
+          command: [python, -m, app.workflow_worker]
+          env:
+            - {name: WORKER_READY_FILE, value: /tmp/worker-ready}
+          envFrom:
+            - configMapRef: {name: app-config}
+            - secretRef: {name: app-credentials}
+            - secretRef: {name: service-credentials}
+          readinessProbe:
+            exec:
+              command: [test, -f, /tmp/worker-ready]
+          volumeMounts:
+            - {name: models, mountPath: /models}
+      volumes:
+        - name: models
+          persistentVolumeClaim: {claimName: embedding-models}

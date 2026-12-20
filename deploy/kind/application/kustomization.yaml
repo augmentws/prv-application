@@ -1,0 +1,25 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - core-api.yaml
+  - workflow-worker.yaml
+  - web.yaml
+  - migrate.yaml
+configMapGenerator:
+  - name: app-config
+    options:
+      labels: {stage: config}
+    literals:
+      - POSTGRES_HOST=postgres
+      - CLASSIFICATION_MODE=embedded
+      - AGENT_DEFAULT_MODEL=google:gemini-3.7-flash
+      - ARTIFACT_MODE=embedded
+      - ARTIFACT_STORAGE_ENDPOINT_URL=http://minio:9000
+      - ARTIFACT_STORAGE_ACCESS_KEY=priv-view
+      - EMBEDDING_MODE=embedded
+      - EMBEDDING_QUERY_MODE=embedded
+      - EMBEDDING_DEVICE=cpu
+      - EMBEDDING_QUERY_DEVICE=cpu
+      - HF_HOME=/models
+      - DBOS_ENABLED=true
+      - OPENSEARCH_URL=http://opensearch:9200

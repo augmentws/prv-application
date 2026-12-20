@@ -1,0 +1,29 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate
+  labels: {stage: migrate}
+spec:
+  backoffLimit: 1
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: priv-view-backend:kind
+          imagePullPolicy: Never
+          envFrom:
+            - configMapRef: {name: app-config}
+            - secretRef: {name: app-credentials}
+            - secretRef: {name: service-credentials}
+          env:
+            - {name: BOOTSTRAP_SUPERUSER_EMAIL, value: admin@example.com}
+            - name: BOOTSTRAP_SUPERUSER_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: bootstrap, key: BOOTSTRAP_SUPERUSER_PASSWORD}
+          command: [sh, -ec]
+          args:
+            - |
+              alembic upgrade head
+              alembic -c artifact_alembic.ini upgrade head
+              python -m app.bootstrap
