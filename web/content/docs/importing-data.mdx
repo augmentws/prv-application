@@ -3,39 +3,43 @@ title: Importing data
 description: Use the local OpenAPI-driven importer to load dataset files into a client collection.
 ---
 
-The current importer is a command-line tool for administrators and data operators. It preprocesses local data, creates evidence relationships, and uploads source containers and individual native items through the Artifact API.
+Use the command-line importer from the repository root to preview a local dataset or upload it to a client collection through the Core API.
 
-## Before importing
+## Preview the TREC Enron corpus
 
-Make sure:
+Use `edrm-enron-v2` for the extracted EDRM Enron v2 text corpus used by the TREC Legal Track. Set `--source` to the directory containing the extracted package folders. Keep the `.zip` suffix on folder names such as `edrm-enron-v2_allen-p_xml.zip`.
 
-- the Core and Artifact APIs are running;
-- PostgreSQL and MinIO are running;
-- the root administrator has been bootstrapped;
-- the target tenant, client, and collection exist; and
-- the import environment variables contain the API URL, target tenant ID and slug, user email, password, client ID, and collection ID. The tenant values identify the upload target and artifact storage; authentication itself uses only email and password.
-
-Do not commit passwords or access credentials.
-
-## Run an adapter
-
-From the repository root, run an adapter by its identifier:
+Replace `/path/to/edrmv2` with your corpus directory. This dry run reads up to 100 items locally and reports record types, byte counts and custodians. You can run it before starting the services or signing in.
 
 ```bash
-uv run --env-file .env python -m scripts.import_client enron-csv
+uv run python -m scripts.import_client edrm-enron-v2 \
+  --source "/path/to/edrmv2" \
+  --dry-run --limit 100
 ```
 
-`enron-csv` is the adapter name, not the collection name. Collection names may contain spaces because the importer targets a collection by its ID from configuration.
+The adapter preserves each filename stem as the TREC document ID and links numbered attachments to their parent emails. Import relevance judgments (qrels) separately after adding the documents to a matter.
 
-The included dataset adapters are:
+## Upload to a collection
 
-- `enron-csv` for the Enron `file,message` CSV format, including multiline message values; and
-- `emc2` for the EMC-2 source layout.
-
-Use the importer's command help to see adapter-specific source arguments and dry-run options:
+Start the Core API and its supporting services. Choose an existing tenant and client that your account can access. Replace the example values below with your own. The importer prompts for your password unless you supply credentials through the environment.
 
 ```bash
-uv run --env-file .env python -m scripts.import_client --help
+uv run python -m scripts.import_client edrm-enron-v2 \
+  --source "/path/to/edrmv2" \
+  --base-url "http://127.0.0.1:8000" \
+  --tenant-id "TENANT_UUID" \
+  --tenant-slug "TENANT_SLUG" \
+  --client-id "CLIENT_UUID" \
+  --email "reviewer@example.com" \
+  --collection-name "TREC Enron"
+```
+
+The importer reuses an open collection with the supplied name or creates one for the client. If a matching collection is closed, choose another name. Keep passwords and access tokens out of version control.
+
+For the multiline Enron `file,message` CSV format, use `enron-csv`. For the EMC-2 dataset, use `emc2`. List all available adapters and options with the following command.
+
+```bash
+uv run python -m scripts.import_client --help
 ```
 
 ## What the base importer handles
@@ -44,7 +48,7 @@ The shared importer handles iteration, MBOX and ZIP traversal, common email head
 
 MIME transfer encodings are decoded before attachment bytes are uploaded. A malformed encoded attachment stops the import rather than being silently stored as encoded text. The published EMC-2 dataset contains one known malformed base64 attachment, `crisis_team_evaluation.txt`; the EMC-2 adapter applies an exact, hash-verified repair and records the repair details in the item's raw import metadata.
 
-Original MBOX, CSV, or ZIP inputs are retained as **SOURCE_CONTAINER** artifacts. Extracted files and messages become collection items with **NATIVE** artifacts. Attachments are related to their parent message and family.
+For adapters that support `--store-source-containers`, this flag preserves original MBOX, CSV or ZIP files as **SOURCE_CONTAINER** artifacts. The EDRM Enron v2 adapter reads extracted folders and skips source-container storage. Extracted files and messages become collection items with **NATIVE** artifacts. Attachments are related to their parent message and family.
 
 Dataset adapters place normalized file and email properties in the corresponding `ImportItem` fields. Use `raw_metadata` for import provenance and source details. Use `unmapped_metadata` for source-specific fields that must be preserved but do not have a normalized collection property, including external coding columns. When documents are later published to a matter, an unmapped key that matches an active asserted matter field is published as a metadata label with source **Import**. Structured email participants are also the source for the read-only, multi-value **Email Domain** system field when documents are indexed; this does not depend on `unmapped_metadata`. See [Collections](/docs/collections#unmapped-metadata).
 
