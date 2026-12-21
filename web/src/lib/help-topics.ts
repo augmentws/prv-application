@@ -1,4 +1,9 @@
 export const helpTopics = {
+  userAccounts: {
+    title: "User account help",
+    summary: "Learn how to change a sign-in email address or reset a local password.",
+    href: "/docs/tenants-and-users#change-an-email-address-or-reset-a-password",
+  },
   agents: {
     title: "Agent administration help",
     summary: "Learn how root administrators create, version, publish, suspend, and archive system agents.",

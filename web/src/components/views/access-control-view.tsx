@@ -7,6 +7,7 @@ import { toast } from "sonner";
 
 import { UserCredentialsDialog } from "@/components/forms/user-credentials-dialog";
 import { CreateUserDialog, type CreateUserValues } from "@/components/forms/create-user-dialog";
+import { HelpLink } from "@/components/help-link";
 import { PageHeader } from "@/components/page-header";
 import { QueryError, TableLoading } from "@/components/query-state";
 import { StatusBadge } from "@/components/status-badge";
@@ -252,7 +253,10 @@ function UsersPanel({ users, onCreate }: { users: UserRead[]; onCreate: (values:
     <Card>
       <CardHeader className="flex-row items-start justify-between gap-4">
         <div><CardTitle>Users</CardTitle><CardDescription>Create tenant users, then assign their access directly or through groups.</CardDescription></div>
-        <CreateUserDialog onCreate={onCreate} />
+        <div className="flex shrink-0 items-center gap-2">
+          <HelpLink topic="userAccounts" />
+          <CreateUserDialog onCreate={onCreate} />
+        </div>
       </CardHeader>
       <CardContent>
         <div className="overflow-hidden rounded-lg border">
