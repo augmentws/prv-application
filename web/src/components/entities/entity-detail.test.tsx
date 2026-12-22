@@ -88,6 +88,24 @@ function bodyOf(path: string) {
 }
 
 describe("EntityDetail", () => {
+  it("keeps the cited title separate from the current title after confirmation", async () => {
+    permissionKeys.push("document.view");
+    const normal = vi.mocked(coreApi).getMockImplementation()!;
+    vi.mocked(coreApi).mockImplementation(async (path, init) => {
+      if (path.endsWith("/entities/entity-1")) return entity({ has_legal_team_evidence: true }) as never;
+      if (path.endsWith("/entity-1/legal-team-evidence")) return {
+        mode: "legal_team", name: "Jane Smith", title: "Senior Counsel", emails: ["jane@acme.com"],
+        confidence: "medium", document_count: 1, reasons: ["A participant matched."], warnings: [], other_roles: [],
+        citations: [{ document_id: "doc1", document_label: "Roster", quote: "Jane Smith, Senior Counsel" }],
+      } as never;
+      return normal(path, init) as never;
+    });
+    renderDetail();
+    expect(await screen.findByText("Jane Smith, Senior Counsel")).toBeInTheDocument();
+    expect(screen.getByText("Original suggestion")).toBeInTheDocument();
+    expect(screen.getByText("General Counsel")).toBeInTheDocument();
+  });
+
   it("shows the entity's organization, custodian, variants and facts", async () => {
     renderDetail();
     expect(await screen.findByRole("link", { name: "Acme Corp" })).toHaveAttribute("href", "/app/clients/client-1/matters/matter-1/entities/org-1");

@@ -37,6 +37,6 @@ export function EntitiesSection({ tab }: { tab: EntitiesTab | "identity-analysis
     </div>
     {tab === "identity-analysis"
       ? <IdentityAnalysisPanel key={matterId} clientId={clientId} matterId={matterId} canManage={canManage} />
-      : <EntitiesPanel key={tab} clientId={clientId} matterId={matterId} tab={tab} canManage={canManage} />}
+      : <EntitiesPanel key={tab} clientId={clientId} matterId={matterId} tab={tab} canManage={canManage} canViewDocuments={permissionKeys.has("document.view")} />}
   </>;
 }

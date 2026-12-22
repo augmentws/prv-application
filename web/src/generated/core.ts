@@ -168,6 +168,7 @@ import type {
   JobOutcomeItemPage,
   JobOutcomeManifestRead,
   LegalTeamCandidatePage,
+  LegalTeamCandidateRead,
   LegalTeamDiscoveryRead,
   ListAgentConversationsV1MattersMatterIdAgentConversationsGetParams,
   ListAgentPackagesV1AgentPackagesGetParams,
@@ -20354,6 +20355,59 @@ const res = await fetch(getUpdateMatterEntityV1MattersMatterIdEntitiesEntityIdPa
 
   const data: updateMatterEntityV1MattersMatterIdEntitiesEntityIdPatchResponse['data'] = body ? JSON.parse(body) : {}
   return { data, status: res.status, headers: res.headers } as updateMatterEntityV1MattersMatterIdEntitiesEntityIdPatchResponse
+}
+
+
+
+export type getLegalTeamEvidenceV1MattersMatterIdEntitiesEntityIdLegalTeamEvidenceGetResponse200 = {
+  data: LegalTeamCandidateRead
+  status: 200
+}
+
+export type getLegalTeamEvidenceV1MattersMatterIdEntitiesEntityIdLegalTeamEvidenceGetResponse422 = {
+  data: HTTPValidationError
+  status: 422
+}
+
+export type getLegalTeamEvidenceV1MattersMatterIdEntitiesEntityIdLegalTeamEvidenceGetResponseSuccess = (getLegalTeamEvidenceV1MattersMatterIdEntitiesEntityIdLegalTeamEvidenceGetResponse200) & {
+  headers: Headers;
+};
+export type getLegalTeamEvidenceV1MattersMatterIdEntitiesEntityIdLegalTeamEvidenceGetResponseError = (getLegalTeamEvidenceV1MattersMatterIdEntitiesEntityIdLegalTeamEvidenceGetResponse422) & {
+  headers: Headers;
+};
+
+export type getLegalTeamEvidenceV1MattersMatterIdEntitiesEntityIdLegalTeamEvidenceGetResponse = (getLegalTeamEvidenceV1MattersMatterIdEntitiesEntityIdLegalTeamEvidenceGetResponseSuccess | getLegalTeamEvidenceV1MattersMatterIdEntitiesEntityIdLegalTeamEvidenceGetResponseError)
+
+export const getGetLegalTeamEvidenceV1MattersMatterIdEntitiesEntityIdLegalTeamEvidenceGetUrl = (matterId: string,
+    entityId: string,) => {
+
+
+
+
+  return `/api/core/v1/matters/${matterId}/entities/${entityId}/legal-team-evidence`
+}
+
+/**
+ * Read the original proposal, even if the name, email or title has since changed.
+ * @summary Get Legal Team Evidence
+ */
+export const getLegalTeamEvidenceV1MattersMatterIdEntitiesEntityIdLegalTeamEvidenceGet = async (matterId: string,
+    entityId: string, options?: RequestInit): Promise<getLegalTeamEvidenceV1MattersMatterIdEntitiesEntityIdLegalTeamEvidenceGetResponse> => {
+
+  const res = await fetch(getGetLegalTeamEvidenceV1MattersMatterIdEntitiesEntityIdLegalTeamEvidenceGetUrl(matterId,entityId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+)
+
+
+  const body = [204, 205, 304].includes(res.status) ? null : await res.text();
+
+  const data: getLegalTeamEvidenceV1MattersMatterIdEntitiesEntityIdLegalTeamEvidenceGetResponse['data'] = body ? JSON.parse(body) : {}
+  return { data, status: res.status, headers: res.headers } as getLegalTeamEvidenceV1MattersMatterIdEntitiesEntityIdLegalTeamEvidenceGetResponse
 }
 
 

@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
 
+import { DiscoveryFinding } from "@/components/entities/legal-team-evidence";
 import { Button } from "@/components/ui/button";
 import type { LegalTeamCandidatePage, LegalTeamDiscoveryRead, MatterEntityPage } from "@/generated/models";
 import { coreApi } from "@/lib/api-client";
@@ -105,11 +106,10 @@ export function LegalTeamDiscovery({ clientId, matterId, analysisId, canManage, 
             <>
               <ul className="divide-y rounded-md border">
                 {candidates.data.candidates.map((candidate) => (
-                  <li key={`${candidate.document_id}:${candidate.name}:${candidate.title}`} className="space-y-1 p-3 text-sm">
+                  <li key={`${candidate.document_id}:${candidate.name}:${candidate.title}:${candidate.organization}`} className="space-y-1 p-3 text-sm">
                     <p className="font-medium">{candidate.name} · {candidate.title}{candidate.organization ? ` · ${candidate.organization}` : ""}</p>
                     <p className="text-muted-foreground">{candidate.emails.length ? candidate.emails.join(", ") : "Email identity unresolved"}</p>
-                    <blockquote className="text-muted-foreground">{candidate.quote}</blockquote>
-                    <Link className="underline underline-offset-2" href={`/review/matters/${matterId}?document=${candidate.document_id}`}>{candidate.document_label}</Link>
+                    <DiscoveryFinding matterId={matterId} candidate={candidate} />
                   </li>
                 ))}
               </ul>

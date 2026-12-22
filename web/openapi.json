@@ -21750,6 +21750,65 @@
         }
       }
     },
+    "/v1/matters/{matter_id}/entities/{entity_id}/legal-team-evidence": {
+      "get": {
+        "tags": [
+          "matter entities"
+        ],
+        "summary": "Get Legal Team Evidence",
+        "description": "Read the original proposal, even if the name, email or title has since changed.",
+        "operationId": "get_legal_team_evidence_v1_matters__matter_id__entities__entity_id__legal_team_evidence_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "matter_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Matter Id"
+            }
+          },
+          {
+            "name": "entity_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Entity Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LegalTeamCandidateRead"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/matters/{matter_id}/entities/{entity_id}/variants": {
       "post": {
         "tags": [
@@ -42883,6 +42942,39 @@
         ],
         "title": "LabelSourceSpecification"
       },
+      "LegalRoleCitation": {
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Document Id"
+          },
+          "document_label": {
+            "type": "string",
+            "title": "Document Label"
+          },
+          "quote": {
+            "type": "string",
+            "title": "Quote"
+          },
+          "source_kind": {
+            "type": "string",
+            "enum": [
+              "roster",
+              "passage"
+            ],
+            "title": "Source Kind"
+          }
+        },
+        "type": "object",
+        "required": [
+          "document_id",
+          "document_label",
+          "quote",
+          "source_kind"
+        ],
+        "title": "LegalRoleCitation"
+      },
       "LegalTeamCandidatePage": {
         "properties": {
           "candidates": {
@@ -42937,6 +43029,55 @@
           "document_label": {
             "type": "string",
             "title": "Document Label"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "legal_team",
+              "outside_counsel"
+            ],
+            "title": "Mode"
+          },
+          "document_count": {
+            "type": "integer",
+            "title": "Document Count"
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "title": "Confidence"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reasons"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
+          "citations": {
+            "items": {
+              "$ref": "#/components/schemas/LegalRoleCitation"
+            },
+            "type": "array",
+            "title": "Citations"
+          },
+          "other_roles": {
+            "items": {
+              "$ref": "#/components/schemas/RelatedLegalRole"
+            },
+            "type": "array",
+            "title": "Other Roles"
           }
         },
         "type": "object",
@@ -42947,7 +43088,14 @@
           "emails",
           "quote",
           "document_id",
-          "document_label"
+          "document_label",
+          "mode",
+          "document_count",
+          "confidence",
+          "reasons",
+          "warnings",
+          "citations",
+          "other_roles"
         ],
         "title": "LegalTeamCandidateRead"
       },
@@ -48478,6 +48626,11 @@
             },
             "type": "array",
             "title": "Domains"
+          },
+          "has_legal_team_evidence": {
+            "type": "boolean",
+            "title": "Has Legal Team Evidence",
+            "default": false
           },
           "fact_count": {
             "type": "integer",
@@ -55540,6 +55693,49 @@
           "refresh_token"
         ],
         "title": "RefreshRequest"
+      },
+      "RelatedLegalRole": {
+        "properties": {
+          "document_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Document Id"
+          },
+          "document_label": {
+            "type": "string",
+            "title": "Document Label"
+          },
+          "quote": {
+            "type": "string",
+            "title": "Quote"
+          },
+          "source_kind": {
+            "type": "string",
+            "enum": [
+              "roster",
+              "passage"
+            ],
+            "title": "Source Kind"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "organization": {
+            "type": "string",
+            "title": "Organization"
+          }
+        },
+        "type": "object",
+        "required": [
+          "document_id",
+          "document_label",
+          "quote",
+          "source_kind",
+          "title",
+          "organization"
+        ],
+        "title": "RelatedLegalRole"
       },
       "ReviewBatchAnalysisJobRead": {
         "properties": {

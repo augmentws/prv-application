@@ -9,6 +9,7 @@ import { type FormEvent, useMemo, useState } from "react";
 import { toast } from "sonner";
 
 import { DataTable } from "@/components/data-table";
+import { ProposalEvidence } from "@/components/entities/legal-team-evidence";
 import { EmptyState, QueryError, TableLoading } from "@/components/query-state";
 import { ResultPagination } from "@/components/result-pagination";
 import { Badge } from "@/components/ui/badge";
@@ -88,7 +89,9 @@ function readState(params: URLSearchParams) {
   };
 }
 
-export function EntitiesPanel({ clientId, matterId, tab, canManage }: { clientId: string; matterId: string; tab: EntitiesTab; canManage: boolean }) {
+export function EntitiesPanel({ clientId, matterId, tab, canManage, canViewDocuments }: {
+  clientId: string; matterId: string; tab: EntitiesTab; canManage: boolean; canViewDocuments: boolean;
+}) {
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -169,6 +172,9 @@ export function EntitiesPanel({ clientId, matterId, tab, canManage }: { clientId
           <Link href={entityDetailHref(clientId, matterId, row.original.id)} className="font-medium hover:text-primary">{entityLabel(row.original)}</Link>
           {row.original.created_by_workflow_run_id ? <span className="ml-2 inline-flex items-center gap-1 text-xs text-agent"><Bot className="size-3" aria-hidden="true" />Agent</span> : null}
           {row.original.variants?.length ? <p className="truncate text-xs text-muted-foreground">Also: {row.original.variants.map((variant) => variant.email ?? entityLabel(variant)).join(", ")}</p> : null}
+          {tab === "proposed" && canViewDocuments && row.original.has_legal_team_evidence ? (
+            <ProposalEvidence entity={row.original} />
+          ) : null}
         </div>
       ),
     },

@@ -5193,6 +5193,35 @@ class MatterEntityRelationshipDefinitionRead(BaseModel):
     target_entity_types: list[EntityTypeLiteral]
 
 
+class LegalRoleCitation(BaseModel):
+    document_id: uuid.UUID
+    document_label: str
+    quote: str
+    source_kind: Literal["roster", "passage"]
+
+
+class RelatedLegalRole(LegalRoleCitation):
+    title: str
+    organization: str
+
+
+class LegalTeamCandidateRead(BaseModel):
+    name: str
+    title: str
+    organization: str
+    emails: list[str]
+    quote: str
+    document_id: uuid.UUID
+    document_label: str
+    mode: Literal["legal_team", "outside_counsel"]
+    document_count: int
+    confidence: Literal["low", "medium", "high"]
+    reasons: list[str]
+    warnings: list[str]
+    citations: list[LegalRoleCitation]
+    other_roles: list[RelatedLegalRole]
+
+
 class MatterEntityRead(ORMModel):
     id: uuid.UUID
     matter_id: uuid.UUID
@@ -5212,6 +5241,7 @@ class MatterEntityRead(ORMModel):
     updated_at: datetime
     variants: list[MatterEntityVariantRead] = Field(default_factory=list)
     domains: list[MatterEntityDomainRead] = Field(default_factory=list)
+    has_legal_team_evidence: bool = False
     fact_count: int = 0
 
 

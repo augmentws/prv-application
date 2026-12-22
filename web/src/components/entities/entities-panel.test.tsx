@@ -22,7 +22,7 @@ vi.mock("@/components/matter/matter-context", () => ({
   useMatter: () => ({
     clientId: "client-1",
     matterId: "matter-1",
-    permissionKeys: new Set(canManageEntities ? ["entity.view", "entity.manage"] : ["entity.view"]),
+    permissionKeys: new Set(canManageEntities ? ["entity.view", "entity.manage", "document.view"] : ["entity.view"]),
     permissions: { isPending: false, error: null },
   }),
 }));
@@ -94,13 +94,49 @@ function listRequest() {
 }
 
 describe("EntitiesPanel", () => {
+  it("loads the original outside counsel evidence only when a proposed person is inspected", async () => {
+    const user = userEvent.setup();
+    const normal = vi.mocked(coreApi).getMockImplementation()!;
+    vi.mocked(coreApi).mockImplementation(async (path, init) => {
+      if (path.includes("entities?status=PROPOSED")) {
+        return { items: [entity({ has_legal_team_evidence: true })], total: 1 } as never;
+      }
+      if (path.endsWith("/entity-1/legal-team-evidence")) return {
+        name: "Jane Smith", title: "Partner", emails: ["jane@firm.example"], organization: "Firm",
+        mode: "outside_counsel", confidence: "low", document_count: 1,
+        reasons: ["The address matches the confirmed firm."], warnings: ["Different titles were found."],
+        citations: [{ document_id: "doc1", document_label: "Signature", quote: "Jane Smith, Partner" }],
+        other_roles: [{ document_id: "doc2", document_label: "Roster", title: "Associate", quote: "Jane Smith, Associate" }],
+      } as never;
+      return normal(path, init) as never;
+    });
+    renderPanel("proposed");
+    const open = await screen.findByRole("button", { name: "Why suggested? Jane Smith" });
+    expect(vi.mocked(coreApi).mock.calls.some(([path]) => path.endsWith("/legal-team-evidence"))).toBe(false);
+    await user.click(open);
+    expect(await screen.findByText("Low confidence")).toBeInTheDocument();
+    expect(screen.getByText("Different titles were found.")).toBeInTheDocument();
+    expect(screen.getByText(/does not establish whom/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Signature" })).toHaveAttribute("href", "/review/matters/matter-1?document=doc1");
+    expect(screen.getByRole("link", { name: "Roster" })).toHaveAttribute("href", "/review/matters/matter-1?document=doc2");
+  });
+
   it("separates selected documents from pending people and links to the people queue", async () => {
     vi.mocked(coreApi).mockImplementation(async (path) => {
       if (path.endsWith("/legal-team-discovery")) return {
         id: "run-1", status: "COMPLETED", matched_document_count: 922,
         selected_document_count: 52, candidate_count: 7, proposed_count: 1, failed_packet_count: 0,
       } as never;
-      if (path.includes("/candidates?")) return { candidates: [], total: 0 } as never;
+      if (path.includes("/candidates?")) return {
+        candidates: [{
+          name: "Jane Smith", title: "Counsel", emails: ["jane@acme.com"], mode: "legal_team", document_count: 2,
+          confidence: "high", reasons: ["Two dated sources agree."], warnings: [], other_roles: [],
+          citations: [
+            { document_id: "doc1", document_label: "First", quote: "Jane Smith, Counsel" },
+            { document_id: "doc2", document_label: "Second", quote: "Jane Smith — Counsel" },
+          ],
+        }], total: 1,
+      } as never;
       if (path.includes("status=PROPOSED&entity_type=PERSON")) return { items: [], total: 2 } as never;
       throw new Error(`Unexpected request ${path}`);
     });
@@ -115,6 +151,10 @@ describe("EntitiesPanel", () => {
     expect(screen.getByText("Documents selected").nextElementSibling).toHaveTextContent("52");
     expect(screen.getByText("New people proposed by this run").nextElementSibling).toHaveTextContent("1");
     expect((await screen.findByText("People awaiting review in this matter")).nextElementSibling).toHaveTextContent("2");
+    await userEvent.setup().click(await screen.findByText("Why suggested?"));
+    expect(screen.getByText("High confidence")).toBeVisible();
+    expect(screen.getByText("Two dated sources agree.")).toBeVisible();
+    expect(screen.getByText("Jane Smith — Counsel")).toBeVisible();
   });
 
   it("lists confirmed entities in the directory with variants, organization and fact counts", async () => {

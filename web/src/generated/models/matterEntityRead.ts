@@ -30,5 +30,6 @@ export interface MatterEntityRead {
   updated_at: string;
   variants?: MatterEntityVariantRead[];
   domains?: MatterEntityDomainRead[];
+  has_legal_team_evidence?: boolean;
   fact_count?: number;
 }
