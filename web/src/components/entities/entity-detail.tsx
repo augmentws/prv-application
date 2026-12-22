@@ -8,6 +8,7 @@ import { type FormEvent, useState } from "react";
 import { toast } from "sonner";
 
 import { EntityStatusBadge, EntityTypeLabel, OrganizationCategoryBadge, organizationCategoryLabel, RejectEntityDialog, useOrganizationNames } from "@/components/entities/entities-panel";
+import { EntityEvidence } from "@/components/entities/legal-team-evidence";
 import { FactStatusBadge } from "@/components/facts/fact-status-badge";
 import { QueryError, TableLoading } from "@/components/query-state";
 import { ResourcePageHeader } from "@/components/resource-page-header";
@@ -238,6 +239,13 @@ export function EntityDetail({ clientId, matterId, entityId }: { clientId: strin
           )}
         </CardContent>
       </Card>
+
+      {current.has_legal_team_evidence && permissionKeys.has("document.view") ? (
+        <Card>
+          <CardHeader><CardTitle>Original suggestion</CardTitle></CardHeader>
+          <CardContent><EntityEvidence entity={current} /></CardContent>
+        </Card>
+      ) : null}
 
       <Card>
         <CardHeader>

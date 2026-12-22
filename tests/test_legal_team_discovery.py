@@ -184,6 +184,11 @@ def test_discovery_requires_domain_review_and_publishes_only_cited_people(client
     result = client.get(f"{endpoint}/candidates", headers=headers).json()
     assert result["total"] == 1
     assert result["candidates"][0]["document_id"] == str(document_id)
+    finding = result["candidates"][0]
+    assert finding["mode"] == "legal_team"
+    assert finding["confidence"] == "low"
+    assert "Several email" in finding["warnings"][0]
+    assert "display name" in " ".join(finding["reasons"])
     with TestingSessionLocal() as db:
         run = db.get(WorkflowRun, uuid.UUID(run_id))
         assert run.progress["rejected_role_count"] == 1
@@ -192,6 +197,23 @@ def test_discovery_requires_domain_review_and_publishes_only_cited_people(client
         assert (proposed.status, proposed.title) == ("PROPOSED", "Senior Counsel")
         aliases = [person.email for person in people if person.parent_id == proposed.id]
         assert aliases == ["sara_lee@example.com"]
+        entity_url = f"/v1/matters/{matter_id}/entities/{proposed.id}"
+        version = proposed.lock_version
+
+    assert client.get(entity_url, headers=headers).json()["has_legal_team_evidence"]
+    evidence_url = f"{entity_url}/legal-team-evidence"
+    assert client.get(evidence_url, headers=headers).json() == finding
+    confirmed = client.post(f"{entity_url}/confirm", headers=headers, json={"lock_version": version})
+    assert confirmed.json()["status"] == "CONFIRMED"
+    changed = client.patch(
+        entity_url, headers=headers, json={"lock_version": confirmed.json()["lock_version"], "title": "General Counsel"}
+    )
+    assert changed.status_code == 200
+    assert client.get(evidence_url, headers=headers).json() == finding
+    for denied in ("document.view", "entity.view"):
+        with monkeypatch.context() as context:
+            context.setattr("app.routers.matter_entities.can", lambda db, principal, key, ref, denied=denied: key != denied)
+            assert client.get(evidence_url, headers=headers).status_code == 403
 
     outside_url = f"{endpoint}?mode=outside_counsel"
     assert client.post(outside_url, headers=headers).status_code == 409
@@ -270,6 +292,14 @@ def test_discovery_requires_domain_review_and_publishes_only_cited_people(client
     with TestingSessionLocal() as db:
         person = db.scalar(select(MatterEntity).where(MatterEntity.normalized_email == "alex.holt@firm.example"))
         assert (person.status, person.organization_id) == ("PROPOSED", firm_id)
+        outside_evidence = f"/v1/matters/{matter_id}/entities/{person.id}/legal-team-evidence"
+    evidence = client.get(outside_evidence, headers=headers).json()
+    assert evidence == outside_candidates["candidates"][0]
+    assert evidence["confidence"] == "medium"
+    assert evidence["mode"] == "outside_counsel"
+    assert "firm.example" in " ".join(evidence["reasons"])
+    assert evidence["citations"][0]["quote"] == "Alex Holt\nPartner"
+    assert client.get(f"/v1/matters/{matter_id}/entities/{firm_id}/legal-team-evidence", headers=headers).status_code == 404
 
 
 def test_firm_addresses_require_an_exact_domain_in_an_envelope_field():
@@ -323,3 +353,56 @@ def test_explicit_roster_role_pairs_keep_source_punctuation_and_support_titles()
     ]
     assert roles[2]["quote"] == "Mark Greenberg (1)\nSenior Counsel"
     assert discovery._roster_roles([{**passage, "text": "Abstract\nGeneral Counsel\nDiscussion"}]) == []
+
+
+def test_corroboration_counts_distinct_documents_and_keeps_conflicts_separate():
+    inventory = {"identities": [{"email_address": "alex.holt@firm.example", "display_names": []}]}
+    domains = {"firm.example": {"id": "firm", "name": "Example Firm"}}
+    first = {
+        "name": "Alex Holt", "title": "Partner", "organization": "Example Firm",
+        "quote": "Alex Holt, Partner", "document_id": "doc1", "document_label": "Roster",
+    }
+    second = {**first, "document_id": "doc2", "document_label": "Signature", "organization": ""}
+    for outside in (False, True):
+        participants = {doc: {"alex.holt@firm.example"} for doc in ("doc1", "doc2")} if outside else None
+        roles = discovery._match_roles(
+            [first, first, second], inventory, domains, source_firm_addresses=participants
+        )
+        discovery._explain_candidates(roles, "outside_counsel" if outside else "legal_team")
+        assert len(roles) == 1
+        assert roles[0]["document_count"] == 2
+        assert roles[0]["confidence"] == "high"
+        assert [source["document_id"] for source in roles[0]["citations"]] == ["doc1", "doc2"]
+        assert not roles[0]["warnings"]
+
+    conflict = {
+        **first, "document_id": "doc3", "organization": "Another Firm",
+        "title": "Associate", "quote": "Alex Holt, Associate",
+    }
+    roles = discovery._match_roles([first, second, conflict], inventory, domains)
+    discovery._explain_candidates(roles, "legal_team")
+    assert len(roles) == 2
+    assert roles[0]["confidence"] == "low"
+    assert roles[0]["other_roles"][0]["document_id"] == "doc3"
+    assert "different title" in " ".join(roles[0]["warnings"])
+    assert "another organization" in " ".join(roles[0]["warnings"])
+
+
+def test_legacy_result_explained_without_inventing_corroboration(monkeypatch):
+    run = SimpleNamespace(id=uuid.uuid4(), input_snapshot={}, tenant_id=uuid.uuid4(), client_id=uuid.uuid4())
+    old = {
+        "name": "Alex Holt", "title": "Partner", "organization": "Firm", "emails": ["alex@firm.example"],
+        "quote": "Alex Holt, Partner", "document_id": str(uuid.uuid4()), "document_label": "Signature",
+    }
+
+    def copy_legacy(**kwargs):
+        kwargs["destination"].write(json.dumps({
+            "kind": discovery.RESULT_KIND, "run_id": str(run.id), "mode": "outside_counsel", "candidates": [old],
+        }).encode())
+
+    monkeypatch.setattr(discovery, "copy_workflow_artifact_content", copy_legacy)
+    result = discovery.load_legal_team_result(run, uuid.uuid4(), uuid.uuid4())
+    candidate = result["candidates"][0]
+    assert candidate["confidence"] == "medium"
+    assert candidate["citations"][0]["quote"] == old["quote"]
+    assert "earlier run" in " ".join(candidate["reasons"])

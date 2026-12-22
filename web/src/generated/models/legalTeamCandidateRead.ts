@@ -5,6 +5,10 @@
  * Phase-one Core API for authentication, hierarchical tenants, clients, matters, and matter metadata definitions.
  * OpenAPI spec version: 0.1.0
  */
+import type { LegalRoleCitation } from './legalRoleCitation';
+import type { LegalTeamCandidateReadConfidence } from './legalTeamCandidateReadConfidence';
+import type { LegalTeamCandidateReadMode } from './legalTeamCandidateReadMode';
+import type { RelatedLegalRole } from './relatedLegalRole';
 
 export interface LegalTeamCandidateRead {
   name: string;
@@ -14,4 +18,11 @@ export interface LegalTeamCandidateRead {
   quote: string;
   document_id: string;
   document_label: string;
+  mode: LegalTeamCandidateReadMode;
+  document_count: number;
+  confidence: LegalTeamCandidateReadConfidence;
+  reasons: string[];
+  warnings: string[];
+  citations: LegalRoleCitation[];
+  other_roles: RelatedLegalRole[];
 }

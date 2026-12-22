@@ -352,6 +352,7 @@ def _roster_roles(passages: list[dict[str, str]]) -> list[dict[str, str]]:
                     "name": name,
                     "title": title,
                     "organization": "",
+                    "source_kind": "roster",
                     "quote": passage["text"][name_line.start() : title_line.end()].strip(),
                     "document_id": passage["document_id"],
                     "document_label": passage["document_label"],
@@ -404,15 +405,18 @@ def _match_roles(
     source_firm_addresses: dict[str, set[str]] | None = None,
 ) -> list[dict]:
     people: dict[tuple[str, ...], set[str]] = defaultdict(set)
+    display_matches: set[tuple[tuple[str, ...], str]] = set()
     for identity in inventory.get("identities", []):
         address = identity["email_address"].casefold()
         names = [_person_key(row["value"]) for row in identity["display_names"]]
+        display_matches.update((name, address) for name in names)
         names.append(_person_key(address.split("@", 1)[0]))
         for name in names:
             if len(name) >= 2:
                 people[name].add(address)
 
     resolved = {}
+    citation_keys = defaultdict(set)
     known_organizations = {_flat(organization["name"]) for organization in domains.values()}
     for role in roles:
         name = _person_key(role["name"])
@@ -442,18 +446,113 @@ def _match_roles(
         )
         if source_firm_addresses is not None and organization_id is None:
             continue
-        candidate_key = (tuple(sorted(addresses)), name, _flat(role["title"]))
+        organization = role["organization"]
+        if source_firm_addresses is not None:
+            organization = domains[min(addresses).rsplit("@", 1)[1]]["name"]
+        candidate_key = (tuple(sorted(addresses)), name, _flat(role["title"]), _flat(organization))
         if candidate_key not in resolved:
-            organization = role["organization"]
-            if source_firm_addresses is not None:
-                organization = domains[min(addresses).rsplit("@", 1)[1]]["name"]
             resolved[candidate_key] = {
                 **role,
                 "organization": organization,
                 "emails": sorted(addresses),
                 "organization_id": organization_id,
+                "ambiguous_domains": len(groups) > 1,
+                "display_match": any((name, address) in display_matches for address in addresses),
+                "citations": [],
             }
+        if "document_id" in role:
+            key = (role["document_id"], _flat(role["quote"]))
+            if key not in citation_keys[candidate_key]:
+                citation_keys[candidate_key].add(key)
+                resolved[candidate_key]["citations"].append(_citation(role))
+    # A signature may omit the employer printed in a roster. Combine those
+    # citations only when the same name, email set and title point to one employer.
+    employers = defaultdict(list)
+    for key in resolved:
+        if key[-1]:
+            employers[key[:-1]].append(key)
+    for identity, named in employers.items():
+        anonymous_key = (*identity, "")
+        if len(named) == 1 and anonymous_key in resolved:
+            target = named[0]
+            for source in resolved.pop(anonymous_key)["citations"]:
+                if (source["document_id"], _flat(source["quote"])) not in citation_keys[target]:
+                    resolved[target]["citations"].append(source)
     return list(resolved.values())
+
+
+def _citation(role: dict) -> dict:
+    return {
+        "document_id": role["document_id"],
+        "document_label": role["document_label"],
+        "quote": role["quote"],
+        "source_kind": role.get("source_kind", "passage"),
+    }
+
+
+def _explain_candidates(candidates: list[dict], mode: DiscoveryMode) -> None:
+    """Freeze explanations with the run. Older artifacts retain only the first citation."""
+    by_name = defaultdict(list)
+    for candidate in candidates:
+        by_name[_person_key(candidate["name"])].append(candidate)
+    for candidate in candidates:
+        if "confidence" in candidate:
+            continue
+        legacy = "citations" not in candidate
+        sources = candidate.setdefault("citations", [_citation(candidate)])
+        count = len({source["document_id"] for source in sources})
+        emails = candidate["emails"]
+        warnings = []
+        other_roles = []
+        for other in by_name[_person_key(candidate["name"])]:
+            if other is candidate:
+                continue
+            if _flat(other["title"]) != _flat(candidate["title"]):
+                warnings.append("The same name appears with a different title.")
+            if (
+                other["organization"] and candidate["organization"]
+                and _flat(other["organization"]) != _flat(candidate["organization"])
+            ):
+                warnings.append("The same name appears with another organization.")
+            if set(other["emails"]) != set(emails):
+                warnings.append("The same name has different email matches. Verify the identity.")
+            other_roles.append({**_citation(other), "title": other["title"], "organization": other["organization"]})
+
+        reasons = [
+            f"{count} distinct documents pair this name with the cited title."
+            if count > 1 else "One document pairs this name with the cited title."
+        ]
+        if not emails:
+            warnings.append(
+                "The name matches participants across multiple organizations or domains."
+                if candidate.get("ambiguous_domains") else "No unambiguous participant email was found."
+            )
+        elif legacy:
+            reasons.append("The original run matched this name to the participant inventory.")
+        elif candidate["display_match"]:
+            reasons.append("The name matches a participant display name.")
+        else:
+            reasons.append("The name matches the part of a participant email address before @.")
+        if len(emails) > 1:
+            warnings.append("Several email addresses matched. Check that they belong to the same person.")
+        if mode == "outside_counsel":
+            domain = emails[0].rsplit("@", 1)[-1]
+            reasons.append(f"The cited correspondence includes a participant at {domain}, "
+                           f"a confirmed email domain for {candidate['organization']}.")
+        elif candidate.get("organization_id"):
+            reasons.append("The employer named in the passage matches the organization confirmed for the email domain.")
+        elif candidate["organization"]:
+            reasons.append("The passage names the organization, but its email domain was not verified for this match.")
+        if legacy:
+            reasons.append("This earlier run retained only one citation per role.")
+        candidate.update(
+            mode=mode,
+            document_count=count,
+            reasons=reasons,
+            warnings=list(dict.fromkeys(warnings)),
+            other_roles=other_roles,
+            confidence="low" if warnings else "high" if count >= 2 else "medium",
+        )
 
 
 def _publish_proposals(db: Session, run: WorkflowRun, matter: Matter, candidates: list[dict]) -> int:
@@ -463,7 +562,7 @@ def _publish_proposals(db: Session, run: WorkflowRun, matter: Matter, candidates
     # A person can appear with conflicting titles in dated sources. Keep those findings
     # in the result for review, and propose only a single directory entry for the person.
     published = 0
-    for candidate in candidates:
+    for index, candidate in enumerate(candidates):
         emails = candidate["emails"]
         candidate["publication_status"] = "NO_UNAMBIGUOUS_EMAIL"
         if not emails:
@@ -487,7 +586,7 @@ def _publish_proposals(db: Session, run: WorkflowRun, matter: Matter, candidates
                     actor_type="AGENT",
                     workflow_run_id=run.id,
                     description="Proposed by Legal team discovery.",
-                    event_context={"matter_document_id": candidate["document_id"]},
+                    event_context={"matter_document_id": candidate["document_id"], "legal_team_candidate_index": index},
                 )
                 for email in emails[1:]:
                     add_variant(
@@ -521,6 +620,7 @@ def load_legal_team_result(run: WorkflowRun, artifact_id: uuid.UUID, actor_id: u
     result = json.loads(content.getvalue())
     if result.get("kind") != RESULT_KIND or result.get("run_id") != str(run.id):
         raise LegalTeamDiscoveryError("Legal team discovery result does not match this run.")
+    _explain_candidates(result["candidates"], result.get("mode", run.input_snapshot.get("mode", "legal_team")))
     return result
 
 
@@ -663,6 +763,7 @@ def run_legal_team_discovery(run_id: uuid.UUID, *, session_factory: sessionmaker
                     list(phrases) for _, phrases, _ in (OUTSIDE_COUNSEL_QUERY_GROUPS if firms else QUERY_GROUPS)
                 ],
             }
+            _explain_candidates(result["candidates"], result["mode"])
             run.current_stage = "PUBLISHING_RESULTS"
             db.commit()
             content = json.dumps(result, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()

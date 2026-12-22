@@ -9,6 +9,7 @@ from app.audit import record_audit
 from app.authorization import ResourceRef, can
 from app.database import get_db
 from app.dependencies import Principal, get_principal
+from app.legal_team_discovery import LegalTeamDiscoveryError, load_legal_team_result
 from app.matter_entities import (
     MatterEntityConflict,
     MatterEntityError,
@@ -24,8 +25,17 @@ from app.matter_entities import (
     unmerge_entity,
     update_entity,
 )
-from app.models import Matter, MatterEntity, MatterEntityDomain, MatterFact, MatterFactEntity
+from app.models import (
+    Matter,
+    MatterEntity,
+    MatterEntityDomain,
+    MatterEntityEvent,
+    MatterFact,
+    MatterFactEntity,
+    WorkflowRun,
+)
 from app.schemas import (
+    LegalTeamCandidateRead,
     MatterEntityAction,
     MatterEntityCreate,
     MatterEntityDomainRead,
@@ -37,6 +47,7 @@ from app.schemas import (
     MatterEntityVariantRead,
     OrganizationCategoryLiteral,
 )
+from app.workflow_specs import LEGAL_TEAM_DISCOVERY_SPEC
 
 router = APIRouter(prefix="/v1/matters/{matter_id}/entities", tags=["matter entities"])
 
@@ -84,7 +95,18 @@ def _fact_counts(db: Session, canonical_ids: list[uuid.UUID]) -> dict[uuid.UUID,
     }
 
 
-def _read(db: Session, entity: MatterEntity, *, fact_count: int | None = None) -> MatterEntityRead:
+def _discovery_runs(db: Session, entities: list[MatterEntity]) -> set[uuid.UUID]:
+    ids = {e.created_by_workflow_run_id for e in entities if e.created_by_workflow_run_id and e.entity_type == "PERSON"}
+    if not ids:
+        return set()
+    return set(db.scalars(select(WorkflowRun.id).where(
+        WorkflowRun.id.in_(ids), WorkflowRun.workflow_key == LEGAL_TEAM_DISCOVERY_SPEC.key,
+    )))
+
+
+def _read(
+    db: Session, entity: MatterEntity, *, fact_count: int | None = None, discovery_runs: set[uuid.UUID] | None = None
+) -> MatterEntityRead:
     variants = list(
         db.scalars(
             select(MatterEntity)
@@ -100,8 +122,11 @@ def _read(db: Session, entity: MatterEntity, *, fact_count: int | None = None) -
         )
     )
     count = fact_count if fact_count is not None else _fact_counts(db, [entity.id]).get(entity.id, 0)
+    if discovery_runs is None:
+        discovery_runs = _discovery_runs(db, [entity])
     return MatterEntityRead.model_validate(entity).model_copy(
         update={
+            "has_legal_team_evidence": entity.created_by_workflow_run_id in discovery_runs,
             "variants": [MatterEntityVariantRead.model_validate(variant) for variant in variants],
             "domains": [MatterEntityDomainRead.model_validate(domain) for domain in domains],
             "fact_count": count,
@@ -159,8 +184,9 @@ def list_entities(
         )
     )
     counts = _fact_counts(db, [entity.id for entity in entities])
+    discovery_runs = _discovery_runs(db, entities)
     return MatterEntityPage(
-        items=[_read(db, entity, fact_count=counts.get(entity.id, 0)) for entity in entities],
+        items=[_read(db, entity, fact_count=counts.get(entity.id, 0), discovery_runs=discovery_runs) for entity in entities],
         total=total,
     )
 
@@ -212,6 +238,48 @@ def get_matter_entity(
     except MatterEntityError as exc:
         _raise(exc)
     return _read(db, entity)
+
+
+@router.get("/{entity_id}/legal-team-evidence", response_model=LegalTeamCandidateRead)
+def get_legal_team_evidence(
+    matter_id: uuid.UUID, entity_id: uuid.UUID,
+    principal: Principal = Depends(get_principal), db: Session = Depends(get_db),
+) -> LegalTeamCandidateRead:
+    """Read the original proposal, even if the name, email or title has since changed."""
+    _matter(db, principal, matter_id, "entity.view")
+    _matter(db, principal, matter_id, "document.view")
+    origin = db.execute(
+        select(MatterEntityEvent.payload, WorkflowRun)
+        .join(WorkflowRun, MatterEntityEvent.workflow_run_id == WorkflowRun.id)
+        .where(
+            MatterEntityEvent.matter_id == matter_id,
+            MatterEntityEvent.entity_id == entity_id,
+            MatterEntityEvent.event_type == "CREATED",
+            WorkflowRun.matter_id == matter_id,
+            WorkflowRun.workflow_key == LEGAL_TEAM_DISCOVERY_SPEC.key,
+        )
+    ).one_or_none()
+    if origin is None or not origin[1].progress.get("result_artifact_id"):
+        raise HTTPException(status_code=404, detail="Legal team evidence not found")
+    event, run = origin
+    try:
+        result = load_legal_team_result(run, uuid.UUID(run.progress["result_artifact_id"]), principal.user.id)
+    except LegalTeamDiscoveryError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    # Older proposals predate the candidate index. Match their original creation
+    # event rather than guessing from current entity fields or the latest run.
+    index = event.get("legal_team_candidate_index")
+    matches = [
+        candidate for i, candidate in enumerate(result["candidates"])
+        if (index is None or i == index)
+        and candidate["document_id"] == event.get("matter_document_id")
+        and candidate["emails"][:1] == [event["email"]]
+        and " ".join(candidate["name"].split()) == event["display_name"]
+        and " ".join(candidate["title"].split()) == event["title"]
+    ]
+    if len(matches) != 1:
+        raise HTTPException(status_code=409, detail="Could not verify the original legal team suggestion")
+    return LegalTeamCandidateRead.model_validate(matches[0])
 
 
 @router.patch("/{entity_id}", response_model=MatterEntityRead)

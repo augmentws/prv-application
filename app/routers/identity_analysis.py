@@ -34,6 +34,7 @@ from app.models import (
     WorkflowRun,
 )
 from app.schemas import (
+    LegalTeamCandidateRead,
     MatterIdentityAnalysisRead,
     MatterIdentityDomainDecisionCreate,
     MatterIdentityDomainDecisionRead,
@@ -73,16 +74,6 @@ class LegalTeamDiscoveryRead(BaseModel):
                 "selected_document_count", "failed_packet_count",
             )},
         )
-
-
-class LegalTeamCandidateRead(BaseModel):
-    name: str
-    title: str
-    organization: str
-    emails: list[str]
-    quote: str
-    document_id: uuid.UUID
-    document_label: str
 
 
 class LegalTeamCandidatePage(BaseModel):
